@@ -1,165 +1,284 @@
 import { useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { ClipboardCheck, DollarSign, Wallet } from "lucide-react";
+import VentanaModal from "../ui/VentanaModal";
+import Input from "../ui/Input";
+import Select from "../ui/Select";
 import Boton from "../ui/Boton";
-import Badge from "../ui/Badge";
-import useAuthStore from "../../store/authStore"; // <--- 1. Importamos el store de autenticación
+import { Tabla, TablaCabecera, TablaHead, TablaCuerpo, TablaFila, TablaCelda, TablaVacia } from "../ui/Tabla";
+import {
+  METODOS_PAGO,
+  construirPatchPago,
+  getAjustePrincipal,
+  mergeDetallePago,
+  calcularTotalPago,
+} from "./pagos.utils";
 
-function fmtFechaES(dateStr) {
-  if (!dateStr) return "-";
-  const [y, m, d] = dateStr.split("-");
-  const date = new Date(y, m - 1, d);
-  return new Intl.DateTimeFormat("es-EC", { day: "2-digit", month: "long", year: "numeric" }).format(date);
+function flattenTareas(data) {
+  const dias = Array.isArray(data?.tareas_por_dia) ? data.tareas_por_dia : [];
+  return dias.flatMap((grupo) =>
+    (grupo.tareas || []).map((tarea) => ({
+      dia: grupo.etiqueta || grupo.dia,
+      tarea_id: tarea.tarea_id,
+      fecha: tarea.fecha,
+      tipo: tarea.tipo,
+      lote: tarea.lote,
+      estado: tarea.estado,
+    }))
+  );
 }
 
-export default function ModalSemanaHistorial({ open, nominaId, onClose }) {
-  const [loading, setLoading] = useState(false);
-  const [data, setData] = useState(null);
-  
-  // 2. Obtenemos el token
-  const accessToken = useAuthStore((state) => state.accessToken);
-  const apiUrl = import.meta.env.VITE_API_URL;
+export default function ModalDetallePago({
+  open,
+  onClose,
+  nominaId,
+  detalle,
+  esBorrador = false,
+  cargarDetalleTareas,
+  onSetPendiente,
+  pendientes = {},
+}) {
+  const merged = useMemo(
+    () => mergeDetallePago(detalle, detalle ? pendientes?.[detalle.id] : null),
+    [detalle, pendientes]
+  );
+
+  const ajusteActual = merged?.ajuste_principal || getAjustePrincipal(merged?.ajustes);
+  const [form, setForm] = useState({
+    base: merged?.monto_base || 0,
+    ajuste: ajusteActual.monto || 0,
+    motivo: ajusteActual.motivo || "",
+    metodo_pago: merged?.metodo_pago || "Efectivo",
+    metodo_pago_otro: merged?.metodo_pago_otro || "",
+  });
+  const [loadingTareas, setLoadingTareas] = useState(false);
+  const [tareas, setTareas] = useState([]);
 
   useEffect(() => {
-    const run = async () => {
-      if (!open || !nominaId) return;
+    if (!merged) return;
+    const ajuste = merged.ajuste_principal || getAjustePrincipal(merged.ajustes);
+    setForm({
+      base: merged.monto_base || 0,
+      ajuste: ajuste.monto || 0,
+      motivo: ajuste.motivo || "",
+      metodo_pago: merged.metodo_pago || "Efectivo",
+      metodo_pago_otro: merged.metodo_pago_otro || "",
+    });
+  }, [merged]);
 
-      setLoading(true);
+  useEffect(() => {
+    let cancelled = false;
+
+    async function run() {
+      if (!open || !nominaId || !detalle?.id) return;
+      setLoadingTareas(true);
       try {
-        // 3. Agregamos el header Authorization
-        const res = await fetch(`${apiUrl}/pagos/semana?nomina_id=${nominaId}`, {
-          method: "GET",
-          headers: { 
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${accessToken}` 
-          },
-        });
-
-        if (!res.ok) throw new Error("No se pudo cargar la semana");
-        const json = await res.json();
-        setData(json);
-      } catch (e) {
-        console.error("Error cargando historial:", e);
-        setData(null);
+        const data = await cargarDetalleTareas(nominaId, detalle.id);
+        if (!cancelled) setTareas(flattenTareas(data));
+      } catch {
+        if (!cancelled) setTareas([]);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoadingTareas(false);
       }
-    };
+    }
+
     run();
-  }, [open, nominaId, apiUrl, accessToken]);
+    return () => {
+      cancelled = true;
+    };
+  }, [open, nominaId, detalle?.id, cargarDetalleTareas]);
 
-  const header = useMemo(() => {
-    if (!data) return "-";
-    return `${data.semana_iso} — ${fmtFechaES(data.fecha_inicio)} al ${fmtFechaES(data.fecha_fin)}`;
-  }, [data]);
+  const totalCalculado = useMemo(
+    () => calcularTotalPago(form.base, form.ajuste),
+    [form.base, form.ajuste]
+  );
 
-  if (!open) return null;
+  const guardar = () => {
+    if (!detalle?.id) return;
+    if (Number(form.base || 0) <= 0) {
+      alert("El salario base debe ser mayor a 0.");
+      return;
+    }
+    if (form.metodo_pago === "Otro" && !String(form.metodo_pago_otro || "").trim()) {
+      alert("Especifica el método de pago.");
+      return;
+    }
+
+    onSetPendiente(
+      detalle.id,
+      construirPatchPago({
+        base: form.base,
+        ajuste: form.ajuste,
+        motivo: form.motivo,
+        metodo_pago: form.metodo_pago,
+        metodo_pago_otro: form.metodo_pago_otro,
+      })
+    );
+    onClose();
+  };
+
+  const footer = esBorrador ? (
+    <>
+      <Boton variante="fantasma" onClick={onClose}>
+        Cancelar
+      </Boton>
+      <Boton variante="primario" onClick={guardar}>
+        Guardar pago
+      </Boton>
+    </>
+  ) : (
+    <Boton variante="fantasma" onClick={onClose}>
+      Cerrar
+    </Boton>
+  );
+
+  if (!detalle) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={onClose} />
-
-      <div className="relative w-full max-w-5xl bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
-          <div>
-            <div className="text-lg font-black text-slate-900">Detalle Histórico</div>
-            <div className="text-xs text-slate-500 font-medium mt-0.5">{header}</div>
+    <VentanaModal
+      abierto={open}
+      cerrar={onClose}
+      titulo="Configurar pago"
+      descripcion="Registra salario base, ajustes y método de pago del trabajador."
+      icon={Wallet}
+      footer={footer}
+      maxWidthClass="sm:max-w-[min(1080px,calc(100vw-2rem))]"
+      bodyClass="px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8"
+    >
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex flex-col gap-1 border-b border-slate-200 pb-4">
+            <div className="text-xs font-bold uppercase tracking-[0.18em] text-slate-500">
+              Trabajador
+            </div>
+            <div className="text-xl font-bold text-slate-900">{merged?.trabajador?.nombre || "-"}</div>
+            <div className="text-sm text-slate-500">
+              {merged?.trabajador?.cedula || "-"} · {merged?.cargo || "Trabajador"}
+            </div>
           </div>
 
-          <Boton variante="fantasma" className="!p-2 text-slate-400 hover:text-slate-700" onClick={onClose}>
-            <X size={20} />
-          </Boton>
-        </div>
+          <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            <Input
+              label="Salario base"
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.base}
+              onChange={(e) => setForm((prev) => ({ ...prev, base: e.target.value }))}
+              disabled={!esBorrador}
+            />
 
-        {/* body */}
-        <div className="p-6 overflow-y-auto">
-          {loading && (
-             <div className="py-10 text-center animate-pulse">
-                <div className="text-slate-400 text-sm">Cargando información...</div>
-             </div>
-          )}
+            <Input
+              label="Ajuste"
+              type="number"
+              step="0.01"
+              value={form.ajuste}
+              onChange={(e) => setForm((prev) => ({ ...prev, ajuste: e.target.value }))}
+              disabled={!esBorrador}
+            />
 
-          {!loading && !data && (
-            <div className="py-10 text-center text-slate-500">No se pudo cargar la información.</div>
-          )}
+            <Input
+              label="Motivo"
+              value={form.motivo}
+              placeholder="Opcional"
+              onChange={(e) => setForm((prev) => ({ ...prev, motivo: e.target.value }))}
+              disabled={!esBorrador}
+            />
 
-          {!loading && data && (
-            <div className="space-y-6">
-              {/* Info Bar */}
-              <div className="flex flex-wrap items-center gap-3 bg-slate-50 p-3 rounded-xl border border-slate-100">
-                <Badge color={data.estado === "Aprobada" ? "verde" : "ambar"}>
-                    Estado: {data.estado}
-                </Badge>
-                <div className="h-4 w-px bg-slate-300 mx-1"></div>
-                <span className="text-xs text-slate-500">
-                    Pago programado: <strong className="text-slate-700">{fmtFechaES(data.pago_programado)}</strong>
-                </span>
-                <div className="h-4 w-px bg-slate-300 mx-1"></div>
-                <span className="text-xs text-slate-500">
-                    Aprobado por: <strong className="text-slate-700">{data.aprobado_por_nombre || "-"}</strong>
-                </span>
+            <Select
+              label="Método de pago"
+              value={form.metodo_pago}
+              onChange={(e) =>
+                setForm((prev) => ({
+                  ...prev,
+                  metodo_pago: e.target.value,
+                  metodo_pago_otro: e.target.value === "Otro" ? prev.metodo_pago_otro : "",
+                }))
+              }
+              disabled={!esBorrador}
+            >
+              {METODOS_PAGO.map((metodo) => (
+                <option key={metodo.value} value={metodo.value}>
+                  {metodo.label}
+                </option>
+              ))}
+            </Select>
+
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+              <div className="flex items-center gap-2 text-emerald-700">
+                <DollarSign size={16} />
+                <span className="text-xs font-bold uppercase tracking-wide">Total</span>
               </div>
-
-              {/* Tabla */}
-              <div className="overflow-hidden border border-slate-200 rounded-xl">
-                <table className="min-w-full text-sm text-left">
-                  <thead className="bg-slate-50 text-xs font-bold text-slate-500 uppercase border-b border-slate-200">
-                    <tr>
-                      <th className="px-4 py-3">Trabajador</th>
-                      <th className="px-4 py-3">Cargo</th>
-                      <th className="px-4 py-3 text-right">Días</th>
-                      <th className="px-4 py-3 text-right">Tareas</th>
-                      <th className="px-4 py-3 text-right">Total</th>
-                      <th className="px-4 py-3 text-right">Recibo</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {(data.detalles || []).map((d) => {
-                      const reciboUrl = d.recibo_pdf_path ? `${apiUrl}${d.recibo_pdf_path}` : null;
-
-                      return (
-                        <tr key={d.id} className="hover:bg-slate-50/50 transition-colors">
-                          <td className="px-4 py-3">
-                            <div className="font-bold text-slate-900">{d.trabajador?.nombre || "-"}</div>
-                            <div className="text-xs text-slate-500 font-mono">{d.trabajador?.cedula}</div>
-                          </td>
-                          <td className="px-4 py-3 text-slate-600">{d.cargo || "-"}</td>
-                          <td className="px-4 py-3 text-right text-slate-600">{d.dias_laborados || 0}</td>
-                          <td className="px-4 py-3 text-right text-slate-600">{d.tareas_completadas || 0}</td>
-                          <td className="px-4 py-3 text-right font-bold text-emerald-600">
-                             ${Number(d.monto_total || 0).toFixed(2)}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            {reciboUrl ? (
-                              <a 
-                                href={reciboUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-xs font-bold text-blue-600 hover:text-blue-800 hover:underline"
-                              >
-                                Descargar PDF
-                              </a>
-                            ) : (
-                               <span className="text-xs text-slate-400 italic">No disponible</span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+              <div className="mt-2 text-2xl font-bold text-emerald-900">
+                ${Number(totalCalculado || 0).toFixed(2)}
               </div>
             </div>
-          )}
+          </div>
+
+          {form.metodo_pago === "Otro" ? (
+            <div className="mt-4 max-w-sm">
+              <Input
+                label="Detalle del método"
+                value={form.metodo_pago_otro}
+                placeholder="Especifica el método"
+                onChange={(e) => setForm((prev) => ({ ...prev, metodo_pago_otro: e.target.value }))}
+                disabled={!esBorrador}
+              />
+            </div>
+          ) : null}
         </div>
 
-        {/* footer */}
-        <div className="px-6 py-4 bg-slate-50 border-t border-slate-200 flex justify-end">
-          <Boton variante="fantasma" onClick={onClose} className="border-slate-300 text-slate-600">
-            Cerrar
-          </Boton>
+        <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <div className="flex items-center gap-3 border-b border-slate-200 px-5 py-4">
+            <div className="text-emerald-600">
+              <ClipboardCheck size={18} />
+            </div>
+            <div>
+              <div className="text-sm font-bold uppercase tracking-wide text-slate-700">
+                Tareas verificadas del trabajador
+              </div>
+              <div className="text-sm text-slate-500">
+                Se listan únicamente las tareas verificadas de la semana consolidada.
+              </div>
+            </div>
+          </div>
+
+          <Tabla className="border-0 rounded-none shadow-none" tableClassName="min-w-[760px]">
+            <TablaCabecera>
+              <TablaHead>Día</TablaHead>
+              <TablaHead>Fecha</TablaHead>
+              <TablaHead>ID tarea</TablaHead>
+              <TablaHead>Tipo</TablaHead>
+              <TablaHead>Lote</TablaHead>
+              <TablaHead>Estado</TablaHead>
+            </TablaCabecera>
+            <TablaCuerpo>
+              {loadingTareas ? (
+                <TablaFila>
+                  <TablaCelda colSpan={6} className="py-12 text-center text-slate-500">
+                    Cargando tareas verificadas...
+                  </TablaCelda>
+                </TablaFila>
+              ) : tareas.length === 0 ? (
+                <TablaVacia
+                  mensaje="No hay tareas verificadas registradas para este trabajador en la semana."
+                  colSpan={6}
+                />
+              ) : (
+                tareas.map((tarea) => (
+                  <TablaFila key={`${tarea.dia}-${tarea.tarea_id}`}>
+                    <TablaCelda>{tarea.dia || "-"}</TablaCelda>
+                    <TablaCelda>{tarea.fecha || "-"}</TablaCelda>
+                    <TablaCelda>{tarea.tarea_id}</TablaCelda>
+                    <TablaCelda>{tarea.tipo || "-"}</TablaCelda>
+                    <TablaCelda>{tarea.lote || "-"}</TablaCelda>
+                    <TablaCelda>{tarea.estado || "-"}</TablaCelda>
+                  </TablaFila>
+                ))
+              )}
+            </TablaCuerpo>
+          </Tabla>
         </div>
       </div>
-    </div>
+    </VentanaModal>
   );
 }

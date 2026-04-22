@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { X, FileText, ExternalLink } from "lucide-react"; // Agregué iconos útiles
+import { X, FileText, Download } from "lucide-react";
 import Boton from "../ui/Boton";
 import Badge from "../ui/Badge";
 import useAuthStore from "../../store/authStore"; 
+import { descargarRecibo } from "../../api/apiClient";
 
 function fmtFechaES(dateStr) {
   if (!dateStr) return "-";
@@ -14,6 +15,7 @@ function fmtFechaES(dateStr) {
 export default function ModalSemanaHistorial({ open, nominaId, onClose }) {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState(null);
+  const [descargandoId, setDescargandoId] = useState(null);
   
   const accessToken = useAuthStore((state) => state.accessToken);
   
@@ -54,6 +56,27 @@ export default function ModalSemanaHistorial({ open, nominaId, onClose }) {
     return `${data.semana_iso} — ${fmtFechaES(data.fecha_inicio)} al ${fmtFechaES(data.fecha_fin)}`;
   }, [data]);
 
+  const descargarReciboIndividual = async (detalleId) => {
+    try {
+      setDescargandoId(detalleId);
+      const resp = await descargarRecibo(detalleId, { download: true });
+      const blob = resp.data;
+      const blobUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = `recibo_${data?.semana_iso || detalleId}_${detalleId}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(blobUrl);
+    } catch (e) {
+      console.error("No se pudo descargar el recibo", e);
+      alert("No se pudo descargar el recibo individual.");
+    } finally {
+      setDescargandoId(null);
+    }
+  };
+
   if (!open) return null;
 
   return (
@@ -62,10 +85,10 @@ export default function ModalSemanaHistorial({ open, nominaId, onClose }) {
 
       <div className="relative w-full max-w-5xl bg-white rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-slate-50">
+        <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-slate-100 bg-slate-50">
           <div>
-            <div className="text-lg font-black text-slate-900">Detalle Histórico</div>
-            <div className="text-xs text-slate-500 font-medium mt-0.5">{header}</div>
+            <div className="text-2xl font-bold text-slate-900">Detalle histórico</div>
+            <div className="text-slate-500 mt-1">{header}</div>
           </div>
 
           <Boton variante="fantasma" className="!p-2 text-slate-400 hover:text-slate-700" onClick={onClose}>
@@ -116,10 +139,7 @@ export default function ModalSemanaHistorial({ open, nominaId, onClose }) {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {(data.detalles || []).map((d) => {
-                      const reciboUrl = d.recibo_pdf_path ? `${apiUrl}${d.recibo_pdf_path}` : null;
-
-                      return (
+                    {(data.detalles || []).map((d) => (
                         <tr key={d.id} className="hover:bg-slate-50/50 transition-colors">
                           <td className="px-4 py-3">
                             <div className="font-bold text-slate-900">{d.trabajador?.nombre || "-"}</div>
@@ -132,24 +152,24 @@ export default function ModalSemanaHistorial({ open, nominaId, onClose }) {
                              ${Number(d.monto_total || 0).toFixed(2)}
                           </td>
                           <td className="px-4 py-3 text-right">
-                            {reciboUrl ? (
-                              <div className="flex justify-end gap-2">
-                                <a 
-                                    href={reciboUrl}
-                                    target="_blank" 
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 bg-blue-50 px-2 py-1 rounded hover:bg-blue-100 transition-colors"
+                            {data.estado === "Aprobada" && !d.excluido ? (
+                              <div className="flex justify-end">
+                                <Boton
+                                  variante="fantasma"
+                                  className="h-8 px-3 text-xs"
+                                  onClick={() => descargarReciboIndividual(d.id)}
+                                  disabled={descargandoId === d.id}
                                 >
-                                    Ver <ExternalLink size={10}/>
-                                </a>
+                                  <Download size={12} className="mr-1.5" />
+                                  {descargandoId === d.id ? "Descargando..." : "Recibo"}
+                                </Boton>
                               </div>
                             ) : (
                                <span className="text-xs text-slate-400 italic">No disponible</span>
                             )}
                           </td>
                         </tr>
-                      );
-                    })}
+                    ))}
                   </tbody>
                 </table>
               </div>

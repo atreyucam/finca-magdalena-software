@@ -97,7 +97,7 @@ const usuariosRoutes = require('./modules/usuarios/usuarios.routes');
 const lotesRoutes = require('./modules/lotes/lotes.routes');
 const inventarioRoutes = require('./modules/inventario/inventario.routes');
 const tareasRoutes = require('./modules/tareas/tareas.routes');
-const pagosRoutes = require('./modules/pagos/pagos.routes');
+const nominaRoutes = require('./modules/nomina/nomina.routes');
 const reportesRoutes = require('./modules/reportes/reportes.routes');
 const notifsRoutes = require('./modules/notificaciones/notificaciones.routes');
 const dashboardRoutes = require('./modules/dashboard/dashboard.routes');
@@ -110,6 +110,8 @@ const proveedoresRoutes = require('./modules/proveedores/proveedores.routes');
 const comprasRoutes = require('./modules/compras/compras.routes');
 const clientesRoutes = require('./modules/clientes/clientes.routes');
 const ventasRoutes = require('./modules/ventas/ventas.routes');
+const produccionRoutes = require('./modules/produccion/produccion.routes');
+const tesoreriaRoutes = require('./modules/tesoreria/tesoreria.routes');
 
 // Rutas
 app.use('/files', express.static(path.join(__dirname, '../storage')));
@@ -121,7 +123,8 @@ app.use('/fincas', fincasRoutes);
 app.use('/lotes', lotesRoutes);
 app.use('/inventario', inventarioRoutes);
 app.use('/tareas', tareasRoutes);
-app.use('/pagos', pagosRoutes);
+app.use('/nomina', nominaRoutes);
+app.use('/pagos', nominaRoutes);
 app.use('/reportes', reportesRoutes);
 app.use('/notificaciones', notifsRoutes);
 app.use('/dashboard', dashboardRoutes);
@@ -133,6 +136,8 @@ app.use('/proveedores', proveedoresRoutes);
 app.use('/compras', comprasRoutes);
 app.use('/clientes', clientesRoutes);
 app.use('/ventas', ventasRoutes);
+app.use('/produccion', produccionRoutes);
+app.use('/tesoreria', tesoreriaRoutes);
 
 // Manejo de errores
 app.use((err, req, res, next) => {

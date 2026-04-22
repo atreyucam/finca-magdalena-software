@@ -10,12 +10,17 @@ function asText(value) {
   return String(value ?? "").trim();
 }
 
-export default function FormularioItemRapidoCompra({ unidades = [], alCancelar, alCreado }) {
+export default function FormularioItemRapidoCompra({
+  unidades = [],
+  alCancelar,
+  alCreado,
+  categoriaInicial = "Insumo",
+}) {
   const toast = useToast();
   const [guardando, setGuardando] = useState(false);
   const [form, setForm] = useState({
     nombre: "",
-    categoria: "Insumo",
+    categoria: categoriaInicial === "all" ? "Insumo" : categoriaInicial,
     unidad_codigo: "",
     stock_minimo: "",
     fabricante: "",
@@ -31,6 +36,13 @@ export default function FormularioItemRapidoCompra({ unidades = [], alCancelar, 
       setForm((prev) => ({ ...prev, unidad_codigo: unidades[0].codigo }));
     }
   }, [form.unidad_codigo, unidades]);
+
+  useEffect(() => {
+    setForm((prev) => ({
+      ...prev,
+      categoria: categoriaInicial === "all" ? "Insumo" : categoriaInicial,
+    }));
+  }, [categoriaInicial]);
 
   const onChange = (field) => (e) => {
     setForm((prev) => ({ ...prev, [field]: e.target.value }));
@@ -79,7 +91,7 @@ export default function FormularioItemRapidoCompra({ unidades = [], alCancelar, 
   };
 
   return (
-    <div className="w-full max-w-[820px] flex flex-col">
+    <div className="w-full flex flex-col">
       <div className="px-4 sm:px-6 lg:px-8 py-4 border-b border-slate-200 flex items-start justify-between bg-slate-50/50">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700">
@@ -164,7 +176,7 @@ export default function FormularioItemRapidoCompra({ unidades = [], alCancelar, 
           <Boton type="button" variante="fantasma" onClick={alCancelar} disabled={guardando}>
             Cancelar
           </Boton>
-          <Boton tipo="submit" variante="exito" cargando={guardando}>
+          <Boton tipo="submit" variante="primario" cargando={guardando}>
             Crear item
           </Boton>
         </div>

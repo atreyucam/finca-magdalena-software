@@ -1,10 +1,10 @@
-// src/pages/Pagos.jsx
 import { createElement, useMemo, useState } from "react";
+import { useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   DollarSign,
   Calendar,
   FileCheck,
-  Trash2,
   AlertCircle,
   CheckCircle2,
   Filter,
@@ -23,11 +23,13 @@ import { Tabla, TablaCabecera, TablaHead, TablaCuerpo } from "../components/ui/T
 import Boton from "../components/ui/Boton";
 import Badge from "../components/ui/Badge";
 import Paginador from "../components/ui/Paginador";
+import PageIntro from "../components/app/PageIntro";
 
 // Pagos Components
 import FilaPago from "../components/pagos/FilaPago";
 import ModalDetallePago from "../components/pagos/ModalDetallePago";
 import ModalSemanaHistorial from "../components/pagos/ModalSemanaHistorial";
+import { isDetallePagoCompleto, mergeDetallePago } from "../components/pagos/pagos.utils";
 
 function fmtFechaES(dateStr) {
   if (!dateStr) return "-";
@@ -41,14 +43,15 @@ function fmtFechaES(dateStr) {
 }
 
 export default function Pagos() {
-const { accessToken, getRole } = useAuthStore();
-const rol = getRole();
-const rolNombre = (rol?.nombre || rol || "").toLowerCase();
-const esPropietario = rolNombre === "propietario";
+  const [searchParams] = useSearchParams();
+  const { accessToken, getRole } = useAuthStore();
+  const rol = getRole();
+  const rolNombre = (rol?.nombre || rol || "").toLowerCase();
+  const esPropietario = rolNombre === "propietario";
 
 
   // --- Estados Locales ---
-  const [tab, setTab] = useState("nomina");
+  const [tab, setTab] = useState(searchParams.get("tab") === "historial" ? "historial" : "nomina");
   const [mostrarExcluidos, setMostrarExcluidos] = useState(true);
 
   // Paginación Tab 2
@@ -62,6 +65,11 @@ const esPropietario = rolNombre === "propietario";
 
   // Filtros Tab 2
   const [fHist, setFHist] = useState({ semana_iso: "" });
+
+  useEffect(() => {
+    const nextTab = searchParams.get("tab") === "historial" ? "historial" : "nomina";
+    setTab(nextTab);
+  }, [searchParams]);
 
   const {
     semanaIso,
@@ -84,6 +92,12 @@ const esPropietario = rolNombre === "propietario";
     cargarHistorial,
     recargarNomina,
   } = usePagos();
+
+  useEffect(() => {
+    if (tab === "historial" && historial.length === 0) {
+      cargarHistorial({});
+    }
+  }, [tab, historial.length, cargarHistorial]);
 
   const pendientesCount = useMemo(() => Object.keys(pending || {}).length, [pending]);
 const hayPendientes = pendientesCount > 0;
@@ -176,6 +190,19 @@ const descargarReporteSemana = async (nominaId) => {
   const totales = nomina?.totales || {};
   const totalNomina = Number(totales.total_nomina || 0);
   const totalTareas = Number(totales.tareas_completadas || 0);
+  const detallesNomina = useMemo(
+    () => (nomina?.detalles || []).map((detalle) => mergeDetallePago(detalle, pending?.[detalle.id])),
+    [nomina?.detalles, pending]
+  );
+  const trabajadoresPendientesPago = useMemo(
+    () => detallesNomina.filter((detalle) => !detalle.excluido && !isDetallePagoCompleto(detalle)),
+    [detallesNomina]
+  );
+  const puedeAprobar = esPropietario && esBorrador && detallesNomina.some((detalle) => !detalle.excluido) && trabajadoresPendientesPago.length === 0;
+  const detalleActivoData = useMemo(
+    () => (nomina?.detalles || []).find((detalle) => detalle.id === detalleActivo) || null,
+    [nomina?.detalles, detalleActivo]
+  );
 
   // ===============================
   // ✅ CONFIG UI: tamaño cards + colores estado
@@ -234,7 +261,7 @@ const descargarReporteSemana = async (nominaId) => {
           <div className="flex items-center gap-2">
             {createElement(Icono, { size: 18, className: iconColors[color] || iconColors.gris })}
             <p
-              className={`text-[11px] font-bold uppercase tracking-wide ${
+              className={`text-[11px] font-semibold uppercase tracking-wide ${
                 color === "negro" ? "text-white/80" : "opacity-80"
               }`}
             >
@@ -243,7 +270,7 @@ const descargarReporteSemana = async (nominaId) => {
           </div>
 
           <p
-            className={`mt-2 ${cardValueSizeClass} font-black leading-none ${
+            className={`mt-2 ${cardValueSizeClass} font-semibold leading-none ${
               color === "negro" ? "text-white" : ""
             }`}
           >
@@ -253,83 +280,45 @@ const descargarReporteSemana = async (nominaId) => {
       </div>
     );
   };
-  console.log("estado:", nomina?.estado, "rol:", rol?.nombre || rol);
-
-
-
   return (
-    <section className="-m-4 sm:-m-6 lg:-m-8 bg-slate-50 min-h-screen p-4 sm:p-6 lg:p-8">
+    <section className="-mx-4 -mb-4 sm:-mx-6 sm:-mb-6 lg:-mx-8 lg:-mb-8 bg-slate-50 min-h-screen px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8">
       <div className="mx-auto max-w-[1400px]">
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-8 space-y-8">
           {/* CABECERA */}
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900">
-                {tab === "nomina" ? "Gestión de Nómina" : "Pagos Realizados"}
-              </h1>
-              <p className="text-slate-500 text-sm mt-1">
-                {tab === "nomina"
-                  ? "Consolidación semanal basada en tareas completadas."
-                  : "Historial completo de pagos aprobados y borradores."}
-              </p>
-            </div>
+          <PageIntro
+            title={tab === "nomina" ? "Gestión de Nómina" : "Pagos Realizados"}
+            subtitle={
+              tab === "nomina"
+                ? "Consolidación semanal basada en tareas verificadas."
+                : "Historial completo de pagos aprobados y borradores."
+            }
+            actions={
+              tab === "nomina" ? (
+                <div className="flex items-center bg-slate-100 p-1.5 rounded-xl border border-slate-200">
+                  <span className="text-xs font-bold text-slate-500 px-3 uppercase tracking-wide">
+                    Semana:
+                  </span>
 
-            {/* Semana + Consolidar */}
-            {tab === "nomina" && (
-              <div className="flex items-center bg-slate-100 p-1.5 rounded-xl border border-slate-200">
-                <span className="text-xs font-bold text-slate-500 px-3 uppercase tracking-wide">
-                  SEMANA:
-                </span>
+                  <input
+                    type="week"
+                    value={semanaIso}
+                    onChange={(e) => setSemanaIso(e.target.value)}
+                    className="bg-transparent border-none text-sm font-medium text-slate-900 focus:ring-0 outline-none p-0 h-auto w-36 mr-2"
+                  />
 
-                <input
-                  type="week"
-                  value={semanaIso}
-                  onChange={(e) => setSemanaIso(e.target.value)}
-                  className="bg-transparent border-none text-sm font-medium text-slate-900 focus:ring-0 outline-none p-0 h-auto w-36 mr-2"
-                />
-
-                <Boton
-                  onClick={consolidar}
-                  disabled={loadingNomina || (nomina && !esBorrador)}
-                  cargando={procesando && !nomina}
-                  variante="primario"
-                  className="h-8 text-xs font-bold px-4 shadow-sm"
-                >
-                  {nomina ? "Recalcular" : "Consolidar"}
-                </Boton>
-              </div>
-            )}
-          </div>
-
-          {/* Tabs */}
-          <div className="flex border-b border-slate-100 pb-1">
-            <div className="flex items-center bg-slate-100 p-1 rounded-xl">
-              <button
-                onClick={() => setTab("nomina")}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  tab === "nomina"
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-slate-500 hover:text-slate-700 hover:bg-slate-200/50"
-                }`}
-              >
-                Gestión de nómina
-              </button>
-
-              <button
-                onClick={() => {
-                  setTab("historial");
-                  if (historial.length === 0) cargarHistorial({});
-                }}
-                className={`px-4 py-2 rounded-lg text-sm font-semibold transition-all ${
-                  tab === "historial"
-                    ? "bg-white text-slate-900 shadow-sm"
-                    : "text-slate-500 hover:text-slate-700 hover:bg-slate-200/50"
-                }`}
-              >
-                Pagos realizados
-              </button>
-            </div>
-          </div>
+                  <Boton
+                    onClick={consolidar}
+                    disabled={loadingNomina || (nomina && !esBorrador)}
+                    cargando={procesando && !nomina}
+                    variante="primario"
+                    className="h-8 text-xs font-bold px-4 shadow-sm"
+                  >
+                    {nomina ? "Recalcular" : "Consolidar"}
+                  </Boton>
+                </div>
+              ) : null
+            }
+          />
 
           {/* ==========================
               TAB 1: NOMINA
@@ -469,7 +458,6 @@ const descargarReporteSemana = async (nominaId) => {
                             detalle={det}
                             esBorrador={esBorrador}
                             pendientes={pending}
-                            onSetPendiente={setPendiente}
                             onToggleExcluir={toggleExcluir}
                             onAbrirModal={abrirModal}
                             onRecibo={generarReciboPago}
@@ -480,46 +468,62 @@ const descargarReporteSemana = async (nominaId) => {
 
                   {esBorrador && (
                     <div className="p-4 border-t border-slate-200 bg-white flex flex-col sm:flex-row gap-2 sm:items-center sm:justify-end">
+                      {trabajadoresPendientesPago.length > 0 ? (
+                        <div className="sm:mr-auto rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                          Faltan datos de pago para {trabajadoresPendientesPago.length}{" "}
+                          {trabajadoresPendientesPago.length === 1 ? "trabajador" : "trabajadores"}.
+                        </div>
+                      ) : (
+                        <div className="sm:mr-auto rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                          Todos los trabajadores incluidos tienen su pago completo.
+                        </div>
+                      )}
+
                       <div className="flex flex-wrap gap-2 justify-end">
                         <Boton
-  variante="fantasma"
-  onClick={guardarBorradorBulk}
-  disabled={procesando || !hayPendientes}
-  className={`h-9 text-xs bg-white border border-slate-200 shadow-sm ${
-    procesando || !hayPendientes ? "opacity-60 cursor-not-allowed" : ""
-  }`}
-  title={!hayPendientes ? "No hay cambios por guardar" : "Guardar cambios del borrador"}
->
-  <FileCheck size={14} className="mr-1.5" />
-  Guardar borrador
-  {hayPendientes && (
-    <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
-      {pendientesCount}
-    </span>
-  )}
-</Boton>
+                          variante="fantasma"
+                          onClick={guardarBorradorBulk}
+                          disabled={procesando || !hayPendientes}
+                          className={`h-9 text-xs bg-white border border-slate-200 shadow-sm ${
+                            procesando || !hayPendientes ? "opacity-60 cursor-not-allowed" : ""
+                          }`}
+                          title={!hayPendientes ? "No hay cambios por guardar" : "Guardar cambios del borrador"}
+                        >
+                          <FileCheck size={14} className="mr-1.5" />
+                          Guardar borrador
+                          {hayPendientes && (
+                            <span className="ml-2 inline-flex items-center rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">
+                              {pendientesCount}
+                            </span>
+                          )}
+                        </Boton>
 
+                        <Boton
+                          variante="outlinePeligro"
+                          onClick={() => eliminar(nomina.id)}
+                          disabled={procesando}
+                          className="h-9 text-xs"
+                          title="Cancelar nómina"
+                        >
+                          Cancelar nómina
+                        </Boton>
 
                         {esPropietario && (
                           <Boton
                             variante="primario"
                             onClick={aprobar}
                             cargando={procesando}
+                            disabled={!puedeAprobar}
                             className="h-9 text-xs shadow-sm"
+                            title={
+                              puedeAprobar
+                                ? "Aprobar nómina"
+                                : "Completa los datos de pago de todos los trabajadores no excluidos"
+                            }
                           >
                             Aprobar nómina
                           </Boton>
                         )}
-
-                        <Boton
-                          variante="peligro"
-                          onClick={() => eliminar(nomina.id)}
-                          disabled={procesando}
-                          className="h-9 w-9 !p-0 flex items-center justify-center"
-                          title="Descartar borrador"
-                        >
-                          <Trash2 size={14} />
-                        </Boton>
                       </div>
                     </div>
                   )}
@@ -550,7 +554,8 @@ const descargarReporteSemana = async (nominaId) => {
                 open={modalOpen}
                 onClose={() => setModalOpen(false)}
                 nominaId={nomina?.id}
-                detalleId={detalleActivo}
+                detalle={detalleActivoData}
+                esBorrador={esBorrador}
                 cargarDetalleTareas={cargarDetalleTareas}
                 onSetPendiente={setPendiente}
                 pendientes={pending}

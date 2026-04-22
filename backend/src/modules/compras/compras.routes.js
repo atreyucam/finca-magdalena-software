@@ -15,5 +15,6 @@ const comprasWriteLimiter = rateLimitByUser({
 router.get("/", requireAuth, requireRole("Propietario", "Tecnico"), controller.listarCompras);
 router.get("/:id", requireAuth, requireRole("Propietario", "Tecnico"), controller.obtenerCompra);
 router.post("/", requireAuth, comprasWriteLimiter, requireRole("Propietario"), controller.crearCompra);
+router.post("/:id/anulacion", requireAuth, comprasWriteLimiter, requireRole("Propietario"), controller.anularCompra);
 
 module.exports = router;

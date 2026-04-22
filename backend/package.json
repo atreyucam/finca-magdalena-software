@@ -7,9 +7,12 @@
         "seed": "node scripts/seed.js",
         "dev": "nodemon -L --watch src --ext js,json src/server.js",
         "start": "node src/server.js",
-        "db:sync": "cross-env NODE_ENV=development node -e \"require('./src/db').sync()\"",
-        "db:seed": "cross-env NODE_ENV=development node -e \"require('./src/db').seed()\"",
+        "db:sync": "cross-env NODE_ENV=development node scripts/db-sync.js",
+        "db:migrate:ventas:v3": "cross-env NODE_ENV=development node scripts/migrate-ventas-v3.js",
+        "db:migrate:inventario:v2": "cross-env NODE_ENV=development node scripts/migrate-inventario-v2.js",
+        "db:seed": "cross-env NODE_ENV=development node scripts/db-seed.js",
         "test": "cross-env NODE_ENV=test jest --runInBand",
+        "test:integration:inventario:v2": "node scripts/test-inventario-v2-integration.js",
         "test:watch": "cross-env NODE_ENV=test jest --watch"
     },
     "dependencies": {

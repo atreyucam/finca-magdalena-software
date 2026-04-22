@@ -20,7 +20,15 @@ res.status(201).json(result);
 exports.listarUsuarios = async (req, res, next) => {
 try {
 const { q, estado, role, tipo, page = 1, pageSize = 20 } = req.query;
-const result = await service.listarUsuarios({ q, estado, role, tipo, page: +page, pageSize: +pageSize });
+const result = await service.listarUsuarios(req.user, {
+  q,
+  estado,
+  role,
+  tipo,
+  finca_id: req.query.finca_id,
+  page: +page,
+  pageSize: +pageSize,
+});
 res.json(result);
 } catch (err) { next(err); }
 };
@@ -113,13 +121,6 @@ exports.obtenerMisTareas = async (req, res, next) => {
   try {
     const datos = await service.obtenerTareasUsuario(+req.user.sub);
     res.json(datos);
-  } catch (err) { next(err); }
-};
-
-exports.obtenerEstadisticas = async (req, res, next) => {
-  try {
-    const stats = await service.obtenerEstadisticas();
-    res.json(stats);
   } catch (err) { next(err); }
 };
 

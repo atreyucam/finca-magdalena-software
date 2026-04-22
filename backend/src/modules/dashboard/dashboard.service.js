@@ -71,7 +71,7 @@ const notifsUnread = await models.Notificacion.count({
 return {
 fecha: hoy,
 semana_iso,
-nomina_estado: nomina?.estado || 'Borrador',
+nomina_estado: nomina?.estado || 'BORRADOR',
 contadores,
 tareas_hoy: tareasHoy.map(t => ({ id: t.id, tipo: t.TipoActividad?.nombre, lote: t.Lote?.nombre, estado: t.estado, asignados: (t.TareaAsignacions||[]).map(a=>a.usuario_id) })),
 pendientes_verificar: pendientesVerificar,

@@ -4,6 +4,7 @@ import { PiBellRingingBold } from "react-icons/pi";
 import useNotificaciones from "../hooks/useNotificaciones";
 import useToast from "../hooks/useToast";
 import useAuthStore from "../store/authStore";
+import { buildCompraDetalleUrl } from "../utils/compras";
 
 function formatRelative(dateStr) {
   const d = new Date(dateStr);
@@ -131,7 +132,7 @@ export default function NotificationsBell() {
       n.referencia?.compra_id &&
       base === "/owner"
     ) {
-      navigate(`${base}/compras/${n.referencia.compra_id}`);
+      navigate(buildCompraDetalleUrl(base, n.referencia.compra_id));
     } else {
       navigate(`${base}/notificaciones`);
     }

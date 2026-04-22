@@ -1,5 +1,8 @@
 jest.mock("../../db", () => ({
   models: {
+    Venta: {
+      count: jest.fn(),
+    },
     Cliente: {
       create: jest.fn(),
       findAndCountAll: jest.fn(),
@@ -14,6 +17,7 @@ const service = require("../../modules/clientes/clientes.service");
 describe("clientes.service v1", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    models.Venta.count.mockResolvedValue(0);
   });
 
   test("crea cliente valido", async () => {

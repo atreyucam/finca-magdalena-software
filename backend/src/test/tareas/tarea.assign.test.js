@@ -1,7 +1,9 @@
 // src/test/tareas/tarea.assign.test.js
 const request = require("supertest");
+const jwt = require("jsonwebtoken");
 const {app} = require("../../app");
 const db = require("../../db");
+const { config } = require("../../config/env");
 const tareasRouter = require("../../modules/tareas/tareas.routes");
 
 app.use("/api/tareas", tareasRouter);
@@ -10,6 +12,7 @@ const {
   Usuario,
   Role,
   TipoActividad,
+  Finca,
   Cosecha,
   PeriodoCosecha,
   Lote,
@@ -18,6 +21,7 @@ const {
 } = db;
 
 let tokenTecnico;
+let finca;
 let lote;
 let cosecha;
 let periodoReposo;
@@ -34,15 +38,25 @@ beforeAll(async () => {
   const rolTrabajador = await Role.create({ nombre: "Trabajador" });
 
   // Datos base
+  finca = await Finca.create({
+    nombre: "Finca Test",
+    hectareas_totales: "5.00",
+    ubicacion: "Zona Test",
+    estado: "Activo",
+  });
+
   lote = await Lote.create({
     nombre: "Lote 1",
+    finca_id: finca.id,
     superficie_ha: 1,
     numero_plantas: 100,
     estado: "Activo",
   });
 
   cosecha = await Cosecha.create({
+    finca_id: finca.id,
     numero: 1,
+    codigo: "COSECHA-TEST-ASSIGN-001",
     anio_agricola: "2024-2025",
     nombre: "Cosecha 1",
     fecha_inicio: "2024-08-01",
@@ -52,9 +66,7 @@ beforeAll(async () => {
 
   periodoReposo = await PeriodoCosecha.create({
     cosecha_id: cosecha.id,
-    nombre: "Reposo",
-    semana_inicio: 1,
-    semana_fin: 2,
+    nombre: "desarrollo",
   });
 
   tipoPoda = await TipoActividad.create({ codigo: "poda", nombre: "Poda" });
@@ -98,12 +110,11 @@ beforeAll(async () => {
     estado: "Inactivo",
   });
 
-  // Login técnico
-  const resLogin = await request(app)
-    .post("/api/auth/login")
-    .send({ email: "tecnico@test.com", password: "cualquiercosa" });
-
-  tokenTecnico = resLogin.body?.accessToken || resLogin.body?.token || "";
+  tokenTecnico = jwt.sign(
+    { sub: tecnico1.id, role: "Tecnico" },
+    config.jwt.secret,
+    { expiresIn: "1h" }
+  );
 });
 
 afterAll(async () => {
@@ -113,11 +124,25 @@ afterAll(async () => {
 describe("POST /api/tareas - pruebas de asignación inicial", () => {
   const endpoint = "/api/tareas";
 
-  test("Asigna usuarios correctamente al crear una tarea", async () => {
+  async function crearYObtenerDetalle(payload) {
     const res = await request(app)
       .post(endpoint)
       .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+      .send(payload);
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body).toHaveProperty("tareaId");
+
+    const detalle = await request(app)
+      .get(`${endpoint}/${res.body.tareaId}`)
+      .set("Authorization", `Bearer ${tokenTecnico}`);
+
+    expect(detalle.statusCode).toBe(200);
+    return { res, detalle };
+  }
+
+  test("Asigna usuarios correctamente al crear una tarea", async () => {
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Poda con asignaciones",
         tipo_codigo: "poda",
         lote_id: lote.id,
@@ -126,28 +151,25 @@ describe("POST /api/tareas - pruebas de asignación inicial", () => {
         fecha_programada: "2025-11-14T21:00:00.000Z",
         detalle: {
           tipo: "Formacion",
-          plantas_intervenidas: 80,
+          numero_plantas_intervenir: 80,
           herramientas_desinfectadas: true,
         },
         asignados: [trabajadorActivo.id],
       });
 
-    expect(res.statusCode).toBe(201);
-    expect(res.body.estado).toBe("Asignada");
-    expect(res.body.asignaciones).toHaveLength(1);
-    expect(res.body.asignaciones[0].usuario.id).toBe(String(trabajadorActivo.id));
+    expect(res.body.tipo_codigo).toBe("poda");
+    expect(detalle.body.estado).toBe("Asignada");
+    expect(detalle.body.asignaciones).toHaveLength(1);
+    expect(Number(detalle.body.asignaciones[0].usuario.id)).toBe(Number(trabajadorActivo.id));
 
     const asignacionesDb = await TareaAsignacion.findAll({
-      where: { tarea_id: res.body.id },
+      where: { tarea_id: res.body.tareaId },
     });
     expect(asignacionesDb).toHaveLength(1);
   });
 
-  test("Error si se intenta asignar un usuario inactivo", async () => {
-    const res = await request(app)
-      .post(endpoint)
-      .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+  test("Ignora usuarios inactivos al crear la tarea", async () => {
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Poda con usuario inactivo",
         tipo_codigo: "poda",
         lote_id: lote.id,
@@ -156,22 +178,24 @@ describe("POST /api/tareas - pruebas de asignación inicial", () => {
         fecha_programada: "2025-11-14T21:00:00.000Z",
         detalle: {
           tipo: "Formacion",
-          plantas_intervenidas: 80,
+          numero_plantas_intervenir: 80,
           herramientas_desinfectadas: true,
         },
         asignados: [trabajadorInactivo.id],
       });
 
-    expect(res.statusCode).toBe(400);
-    expect(res.body.message || res.body.error).toMatch(/usuarios inválidos o inactivos/i);
+    expect(detalle.body.estado).toBe("Asignada");
+    expect(detalle.body.asignaciones).toHaveLength(0);
+
+    const asignacionesDb = await TareaAsignacion.findAll({
+      where: { tarea_id: res.body.tareaId },
+    });
+    expect(asignacionesDb).toHaveLength(0);
   });
 
-  test("Error si se intenta asignar un usuario inexistente", async () => {
+  test("Ignora usuarios inexistentes al crear la tarea", async () => {
     const idInexistente = 99999;
-    const res = await request(app)
-      .post(endpoint)
-      .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Poda con usuario inexistente",
         tipo_codigo: "poda",
         lote_id: lote.id,
@@ -180,13 +204,18 @@ describe("POST /api/tareas - pruebas de asignación inicial", () => {
         fecha_programada: "2025-11-14T21:00:00.000Z",
         detalle: {
           tipo: "Formacion",
-          plantas_intervenidas: 80,
+          numero_plantas_intervenir: 80,
           herramientas_desinfectadas: true,
         },
         asignados: [idInexistente],
       });
 
-    expect(res.statusCode).toBe(400);
-    expect(res.body.message || res.body.error).toMatch(/usuarios inválidos o inactivos/i);
+    expect(detalle.body.estado).toBe("Asignada");
+    expect(detalle.body.asignaciones).toHaveLength(0);
+
+    const asignacionesDb = await TareaAsignacion.findAll({
+      where: { tarea_id: res.body.tareaId },
+    });
+    expect(asignacionesDb).toHaveLength(0);
   });
 });

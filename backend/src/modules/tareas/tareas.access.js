@@ -1,4 +1,5 @@
 const { models } = require("../../db");
+const { usuarioTieneAccesoAFinca } = require("../fincas/fincaScope.service");
 
 function forbidden(message = "No tienes permiso para acceder a esta tarea") {
   const error = new Error(message);
@@ -32,6 +33,14 @@ async function assertTaskResourceAccess({ tareaId, userId, userRole }) {
   });
   if (!tarea) throw notFound();
 
+  const lote = await models.Lote.findByPk(tarea.lote_id, {
+    attributes: ["id", "finca_id", "estado"],
+  });
+  if (!lote) throw notFound("Lote de la tarea no encontrado");
+
+  const hasFincaScope = await usuarioTieneAccesoAFinca({ sub: userId, role: userRole }, lote.finca_id);
+  if (!hasFincaScope) throw forbidden("No tienes alcance sobre la finca de esta tarea");
+
   if (["Propietario", "Tecnico"].includes(userRole)) return tarea;
 
   if (userRole === "Trabajador") {
@@ -49,4 +58,3 @@ async function assertTaskResourceAccess({ tareaId, userId, userRole }) {
 module.exports = {
   assertTaskResourceAccess,
 };
-

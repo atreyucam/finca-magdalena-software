@@ -11,6 +11,7 @@ const CONFIG_COLORES = {
 
   // ✅ INVENTARIO: Tipos de movimiento
   entrada: "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
+  "entrada compra": "bg-emerald-50 text-emerald-700 ring-emerald-600/20",
   "ajuste entrada": "bg-violet-50 text-violet-700 ring-violet-600/20",
   salida: "bg-rose-50 text-rose-700 ring-rose-600/20",
 

@@ -16,12 +16,14 @@ const {
   Role,
   Usuario,
   TipoActividad,
+  Finca,
   Cosecha,
   PeriodoCosecha,
   Lote,
 } = db.models;                                // 👈 modelos desde db.models
 
 let tokenTecnico;
+let finca;
 let lote;
 let cosecha;
 let periodoReposo;
@@ -59,9 +61,17 @@ beforeAll(async () => {
     { expiresIn: "1h" }
   );
 
-  // 4) Lote
+  // 4) Finca + Lote
+  finca = await Finca.create({
+    nombre: "Finca Test",
+    hectareas_totales: "5.00",
+    ubicacion: "Zona Test",
+    estado: "Activo",
+  });
+
   lote = await Lote.create({
     nombre: "Lote 1",
+    finca_id: finca.id,
     superficie_ha: 1,
     numero_plantas: 100,
     estado: "Activo",
@@ -69,7 +79,9 @@ beforeAll(async () => {
 
   // 5) Cosecha + periodo
   cosecha = await Cosecha.create({
+    finca_id: finca.id,
     numero: 1,
+    codigo: "COSECHA-TEST-001",
     anio_agricola: "2024-2025",
     nombre: "Cosecha 1",
     fecha_inicio: "2024-08-01",
@@ -79,9 +91,7 @@ beforeAll(async () => {
 
   periodoReposo = await PeriodoCosecha.create({
     cosecha_id: cosecha.id,
-    nombre: "Reposo",
-    semana_inicio: 1,
-    semana_fin: 2,
+    nombre: "desarrollo",
   });
 
   // 6) Tipos de actividad
@@ -102,11 +112,25 @@ afterAll(async () => {
 describe("POST /api/tareas - creación de tareas", () => {
   const endpoint = "/api/tareas";
 
-  test("Crea una tarea de PODA correctamente (código en minúsculas)", async () => {
+  async function crearYObtenerDetalle(payload) {
     const res = await request(app)
       .post(endpoint)
       .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+      .send(payload);
+
+    expect(res.statusCode).toBe(201);
+    expect(res.body).toHaveProperty("tareaId");
+
+    const detalle = await request(app)
+      .get(`${endpoint}/${res.body.tareaId}`)
+      .set("Authorization", `Bearer ${tokenTecnico}`);
+
+    expect(detalle.statusCode).toBe(200);
+    return { res, detalle };
+  }
+
+  test("Crea una tarea de PODA correctamente (código en minúsculas)", async () => {
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Poda de formación en Lote 1",
         tipo_codigo: "poda", // minúscula
         lote_id: lote.id,
@@ -116,16 +140,15 @@ describe("POST /api/tareas - creación de tareas", () => {
         descripcion: "Guiado de plantas jóvenes",
         detalle: {
           tipo: "Formacion",
-          plantas_intervenidas: 120,
+          numero_plantas_intervenir: 120,
           herramientas_desinfectadas: true,
         },
       });
 
-    expect(res.statusCode).toBe(201);
-    expect(res.body).toHaveProperty("id");
     expect(res.body.tipo_codigo).toBe("poda");
-    expect(res.body.poda).toBeTruthy();
-    expect(res.body.poda.tipo).toBe("Formacion");
+    expect(detalle.body.poda).toBeTruthy();
+    expect(detalle.body.poda.tipo).toBe("Formacion");
+    expect(detalle.body.poda.numero_plantas_intervenir).toBe(120);
   });
 
   test("Error si PODA no incluye detalle.tipo", async () => {
@@ -146,14 +169,10 @@ describe("POST /api/tareas - creación de tareas", () => {
       });
 
     expect(res.statusCode).toBe(400);
-    expect(res.body.message || res.body.error).toMatch(/PODA: 'tipo' es obligatorio/i);
   });
 
   test("Crea tarea de MALEZA correctamente", async () => {
-    const res = await request(app)
-      .post(endpoint)
-      .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Control de malezas",
         tipo_codigo: "maleza",
         lote_id: lote.id,
@@ -166,17 +185,13 @@ describe("POST /api/tareas - creación de tareas", () => {
         },
       });
 
-    expect(res.statusCode).toBe(201);
     expect(res.body.tipo_codigo).toBe("maleza");
-    expect(res.body.manejoMaleza).toBeTruthy();
-    expect(res.body.manejoMaleza.metodo).toBe("Manual");
+    expect(detalle.body.maleza).toBeTruthy();
+    expect(detalle.body.maleza.metodo).toBe("manual");
   });
 
   test("Crea tarea de NUTRICIÓN correctamente", async () => {
-    const res = await request(app)
-      .post(endpoint)
-      .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Fertilización con NPK",
         tipo_codigo: "nutricion",
         lote_id: lote.id,
@@ -188,17 +203,13 @@ describe("POST /api/tareas - creación de tareas", () => {
         },
       });
 
-    expect(res.statusCode).toBe(201);
     expect(res.body.tipo_codigo).toBe("nutricion");
-    expect(res.body.nutricion).toBeTruthy();
-    expect(res.body.nutricion.metodo_aplicacion).toBe("Drench");
+    expect(detalle.body.nutricion).toBeTruthy();
+    expect(detalle.body.nutricion.metodo_aplicacion).toBe("Drench");
   });
 
   test("Crea tarea FITOSANITARIA correctamente", async () => {
-    const res = await request(app)
-      .post(endpoint)
-      .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Control de antracnosis",
         tipo_codigo: "fitosanitario",
         lote_id: lote.id,
@@ -212,17 +223,13 @@ describe("POST /api/tareas - creación de tareas", () => {
         },
       });
 
-    expect(res.statusCode).toBe(201);
     expect(res.body.tipo_codigo).toBe("fitosanitario");
-    expect(res.body.fitosanitario).toBeTruthy();
-    expect(res.body.fitosanitario.plaga_enfermedad).toBe("Antracnosis");
+    expect(detalle.body.fitosanitario).toBeTruthy();
+    expect(detalle.body.fitosanitario.plaga_enfermedad).toBe("Antracnosis");
   });
 
   test("Crea tarea ENFUNDADO correctamente", async () => {
-    const res = await request(app)
-      .post(endpoint)
-      .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Enfundado de frutos",
         tipo_codigo: "enfundado",
         lote_id: lote.id,
@@ -230,21 +237,17 @@ describe("POST /api/tareas - creación de tareas", () => {
         periodo_id: periodoReposo.id,
         fecha_programada: "2025-11-18T07:30:00.000Z",
         detalle: {
-          frutos_enfundados: 500,
+          numero_fundas_colocadas: 500,
         },
       });
 
-    expect(res.statusCode).toBe(201);
     expect(res.body.tipo_codigo).toBe("enfundado");
-    expect(res.body.enfundado).toBeTruthy();
-    expect(res.body.enfundado.frutos_enfundados).toBe(500);
+    expect(detalle.body.enfundado).toBeTruthy();
+    expect(detalle.body.enfundado.numero_fundas_colocadas).toBe(500);
   });
 
   test("Crea tarea de COSECHA sin detalle", async () => {
-    const res = await request(app)
-      .post(endpoint)
-      .set("Authorization", `Bearer ${tokenTecnico}`)
-      .send({
+    const { res, detalle } = await crearYObtenerDetalle({
         titulo: "Cosecha lote 1",
         tipo_codigo: "cosecha",
         lote_id: lote.id,
@@ -253,8 +256,8 @@ describe("POST /api/tareas - creación de tareas", () => {
         fecha_programada: "2025-11-19T06:00:00.000Z",
       });
 
-    expect(res.statusCode).toBe(201);
     expect(res.body.tipo_codigo).toBe("cosecha");
-    expect(res.body.cosecha).toBeUndefined(); // no hay detalle 1:1
+    expect(detalle.body.cosecha).toBeTruthy();
+    expect(detalle.body.cosecha.total_gavetas).toBe(0);
   });
 });

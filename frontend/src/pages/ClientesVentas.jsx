@@ -80,7 +80,7 @@ export default function ClientesVentas() {
   };
 
   return (
-    <section className="-m-4 min-h-screen bg-slate-50 p-4 sm:-m-6 sm:p-6 lg:-m-8 lg:p-8">
+    <section className="-mx-4 -mb-4 min-h-screen bg-slate-50 px-4 pb-4 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-6 lg:-mx-8 lg:-mb-8 lg:px-8 lg:pb-8">
       <div className="mx-auto max-w-[1400px] rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6 lg:p-8">
         <div className="mb-6 flex flex-col gap-3">
           <PageIntro

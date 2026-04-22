@@ -56,7 +56,7 @@ function renderReferencia(m) {
 
 function tipoMovimientoKey(tipo) {
   const t = (tipo || "").toString().trim().toUpperCase();
-  if (t === "ENTRADA") return "entrada";
+  if (t === "ENTRADA" || t === "ENTRADA_COMPRA") return "entrada";
   if (t === "SALIDA") return "salida";
   if (t === "AJUSTE_ENTRADA" || t === "AJUSTE ENTRADA") return "ajuste entrada";
   if (t === "AJUSTE_SALIDA" || t === "AJUSTE SALIDA") return "salida";
@@ -108,7 +108,7 @@ export default function VistaHistorial() {
               const Icono = iconoTipo(tipoKey);
 
               const unidad = (m.unidad || "").toString();
-              const cantidadTxt = formatCantidad(m.cantidad, unidad);
+              const cantidadTxt = formatCantidad(Math.abs(Number(m.cantidad ?? 0)), unidad);
 
               const esEntrada = tipoKey === "entrada" || tipoKey === "ajuste entrada";
               const signo = esEntrada ? "+" : "-";

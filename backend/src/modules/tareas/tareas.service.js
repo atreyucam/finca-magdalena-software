@@ -2,10 +2,17 @@
 const { Op } = require("sequelize");
 const { models, sequelize } = require("../../db");
 const invService = require("../inventario/inventario.service"); // Se actualizará en Sección 3
+const prodService = require("../produccion/produccion.service");
 const notifs = require('../notificaciones/notificaciones.service');
 const { formatoFechaHoraCorta } = require("../../utils/fechas");
 const { convertir } = require("../../utils/units"); // ✅ Usamos la nueva utilidad
 const { assertTaskResourceAccess } = require("./tareas.access");
+const {
+  assertCurrentUserCanOperateLote,
+  assertFincaScope,
+  assertUsersHaveScopeToFinca,
+  listScopedFincaIds,
+} = require("../fincas/fincaScope.service");
 
 // --- Helpers de Error ---
 function badRequest(msg) { const e = new Error(msg || "Solicitud inválida"); e.status = 400; e.code = "BAD_REQUEST"; return e; }
@@ -143,7 +150,51 @@ function normalizarClasificacionCosecha(input = {}) {
   };
 }
 
+function sanitizarProduccionLotesCosecha(rows = []) {
+  if (!Array.isArray(rows)) {
+    throw badRequest("COSECHA: produccion_lotes debe ser un arreglo.");
+  }
+
+  const agrupado = new Map();
+  for (const row of rows) {
+    const loteId = asPositiveInteger(row?.lote_id, "COSECHA: lote_id en produccion_lotes");
+    const unidad = asText(row?.unidad || "GAVETA").toUpperCase();
+    const clasificacion = normalizarClasificacionCosecha(
+      row?.clasificacion && typeof row.clasificacion === "object"
+        ? row.clasificacion
+        : row
+    );
+
+    if (clasificacion.total_gavetas <= 0) {
+      throw badRequest(`COSECHA: el lote ${loteId} debe tener produccion mayor a 0.`);
+    }
+
+    const key = `${loteId}:${unidad}`;
+    const current = agrupado.get(key) || {
+      lote_id: loteId,
+      unidad,
+      clasificacion: { exportacion: 0, nacional: 0, rechazo: 0, total_gavetas: 0 },
+    };
+
+    current.clasificacion.exportacion += clasificacion.exportacion;
+    current.clasificacion.nacional += clasificacion.nacional;
+    current.clasificacion.rechazo += clasificacion.rechazo;
+    current.clasificacion.total_gavetas =
+      current.clasificacion.exportacion +
+      current.clasificacion.nacional +
+      current.clasificacion.rechazo;
+
+    agrupado.set(key, current);
+  }
+
+  return [...agrupado.values()];
+}
+
 function sanitizarDetallesCosecha(detalle = {}) {
+  const produccionLotes = Array.isArray(detalle?.produccion_lotes)
+    ? sanitizarProduccionLotesCosecha(detalle.produccion_lotes)
+    : null;
+
   // Compatibilidad: acepta estructura nueva (objeto) o legado (array por destino).
   if (Array.isArray(detalle?.clasificacion)) {
     const acumulado = { exportacion: 0, nacional: 0, rechazo: 0 };
@@ -154,10 +205,13 @@ function sanitizarDetallesCosecha(detalle = {}) {
       else if (destino.includes("nacional")) acumulado.nacional += gabetas;
       else if (destino.includes("rechazo")) acumulado.rechazo += gabetas;
     }
-    return {
+    const out = {
       clasificacion: normalizarClasificacionCosecha(acumulado),
       total_gavetas: normalizarClasificacionCosecha(acumulado).total_gavetas,
     };
+    if (produccionLotes?.length) out.produccion_lotes = produccionLotes;
+    if (detalle?.unidad || produccionLotes?.[0]?.unidad) out.unidad = asText(detalle?.unidad || produccionLotes?.[0]?.unidad).toUpperCase();
+    return out;
   }
 
   const clasificacion = normalizarClasificacionCosecha(
@@ -166,10 +220,13 @@ function sanitizarDetallesCosecha(detalle = {}) {
       : detalle
   );
 
-  return {
+  const out = {
     clasificacion,
     total_gavetas: clasificacion.total_gavetas,
   };
+  if (produccionLotes?.length) out.produccion_lotes = produccionLotes;
+  if (detalle?.unidad || produccionLotes?.[0]?.unidad) out.unidad = asText(detalle?.unidad || produccionLotes?.[0]?.unidad).toUpperCase();
+  return out;
 }
 
 function normalizarCausaRechazo(value) {
@@ -366,6 +423,55 @@ async function getNombreUsuario(usuarioId) {
   return `${u.nombres || ""} ${u.apellidos || ""}`.trim() || "Usuario";
 }
 
+function buildReservaComentario(resultado = {}) {
+  const status = resultado?.resultado_global;
+  if (status === "EXITOSA") {
+    return "Inventario V2: reserva explícita creada correctamente para la tarea.";
+  }
+  if (status === "PARCIAL") {
+    return "Inventario V2: reserva parcial creada; la tarea mantiene faltantes pendientes de gestión manual.";
+  }
+  if (status === "BLOQUEADA") {
+    return "Inventario V2: reserva bloqueada por falta total de stock disponible; la tarea queda creada sin reserva activa.";
+  }
+  return null;
+}
+
+async function intentarReservarInventarioParaTarea({ tareaId, actor, estadoTarea = "Pendiente", transaction }) {
+  const tareaItems = await models.TareaItem.findAll({
+    where: { tarea_id: tareaId },
+    attributes: ["id", "item_id", "unidad_id", "cantidad_planificada"],
+    order: [["idx", "ASC"], ["id", "ASC"]],
+    transaction,
+  });
+
+  if (!tareaItems.length) return null;
+
+  const resultado = await invService.reservarInventarioParaTarea({
+    tarea_id: tareaId,
+    actor,
+    items: tareaItems.map((item) => ({
+      tarea_item_id: item.id,
+      item_id: item.item_id,
+      cantidad: Number(item.cantidad_planificada),
+      unidad_id: item.unidad_id,
+    })),
+  }, { transaction });
+
+  const comentario = buildReservaComentario(resultado);
+  if (comentario) {
+    await models.TareaEstado.create({
+      tarea_id: tareaId,
+      estado: estadoTarea,
+      usuario_id: actor?.sub ?? actor?.id ?? null,
+      comentario,
+      fecha: new Date(),
+    }, { transaction });
+  }
+
+  return resultado;
+}
+
 function mapNovedadDTO(novedad) {
   const j = novedad?.toJSON ? novedad.toJSON() : (novedad || {});
   const autor = j.usuario || j.Usuario || null;
@@ -403,6 +509,12 @@ exports.actualizarAsignaciones = async (currentUser, tareaId, body, io) => {
   if (["Verificada", "Cancelada"].includes(tarea.estado)) throw badRequest("No se puede reasignar en este estado.");
 
   const nuevos = uniqIds(usuarios);
+  const lote = await models.Lote.findByPk(tarea.lote_id, { attributes: ["id", "finca_id", "estado"] });
+  if (!lote) throw badRequest("El lote de la tarea no existe");
+  await assertCurrentUserCanOperateLote(currentUser, lote.id);
+  await assertUsersHaveScopeToFinca(nuevos, lote.finca_id, {
+    message: "Todos los asignados deben tener acceso activo a la finca de la tarea",
+  });
 
   const existentesRows = await models.TareaAsignacion.findAll({
     where: { tarea_id: tareaId },
@@ -582,12 +694,12 @@ exports.crearTarea = async (currentUser, data, io) => {
   const fechaProgramada = parseFechaProgramada(fecha_programada);
 
   // --- 🛡️ VALIDACIÓN DE INTEGRIDAD FINCA-LOTE-COSECHA ---
-  const lote = await models.Lote.findByPk(lote_id);
-  if (!lote) throw badRequest("El lote seleccionado no existe.");
+  const lote = await assertCurrentUserCanOperateLote(currentUser, lote_id);
 
   const cosecha = await models.Cosecha.findByPk(cosecha_id);
   if (!cosecha) throw badRequest("El periodo seleccionado no existe.");
   if (cosecha.estado !== "Activa") throw badRequest("El periodo seleccionado no está activo.");
+  await assertFincaScope(currentUser, lote.finca_id);
 
   if (String(lote.finca_id) !== String(cosecha.finca_id)) {
     throw badRequest(
@@ -628,8 +740,15 @@ exports.crearTarea = async (currentUser, data, io) => {
       detalles: detallesJSON,
     }, { transaction: t });
 
+    let inventarioReserva = null;
     if (items.length > 0) {
       await crearItemsTarea(t, tarea.id, items);
+      inventarioReserva = await intentarReservarInventarioParaTarea({
+        tareaId: tarea.id,
+        actor: currentUser,
+        estadoTarea: "Pendiente",
+        transaction: t,
+      });
     }
 
     await models.TareaEstado.create({
@@ -642,6 +761,10 @@ exports.crearTarea = async (currentUser, data, io) => {
 
     let asignadosIds = [];
     if (asignados.length > 0) {
+      await assertUsersHaveScopeToFinca(asignados, lote.finca_id, {
+        transaction: t,
+        message: "Todos los asignados deben tener acceso activo a la finca del lote",
+      });
       const validUsers = await models.Usuario.findAll({
         where: { id: asignados, estado: "Activo" },
         attributes: ["id"],
@@ -680,7 +803,8 @@ exports.crearTarea = async (currentUser, data, io) => {
       lote_id: tarea.lote_id,
       cosecha_id: tarea.cosecha_id,
       creador_id: tarea.creador_id,
-      asignadosIds
+      asignadosIds,
+      inventario_reserva: inventarioReserva,
     };
   });
 
@@ -804,6 +928,20 @@ exports.completarTarea = async (currentUser, tareaId, body, io) => {
   const { comentario, items: itemsReal = [], detalle: detalleReal = {} } = body;
 
   await sequelize.transaction(async (t) => {
+    const reservasActivas = itemsReal.length > 0
+      ? await models.ReservaInventario.findAll({
+          where: { tarea_id: tareaId },
+          transaction: t,
+          lock: t.LOCK.UPDATE,
+        })
+      : [];
+    const reservaPorTareaItem = new Map(
+      reservasActivas
+        .filter((reserva) => Number(reserva.tarea_item_id || 0) > 0)
+        .map((reserva) => [Number(reserva.tarea_item_id), reserva])
+    );
+    const reservaPorItem = new Map(reservasActivas.map((reserva) => [Number(reserva.item_id), reserva]));
+
     // 1. Actualizar Consumo Real de Ítems (Trazabilidad)
     if (itemsReal.length > 0) {
       for (const itemInput of itemsReal) {
@@ -816,6 +954,21 @@ exports.completarTarea = async (currentUser, tareaId, body, io) => {
         if (tareaItem) {
           tareaItem.cantidad_real = Number(itemInput.cantidad_real);
           await tareaItem.save({ transaction: t });
+
+          const reserva = reservaPorTareaItem.get(Number(tareaItem.id)) || reservaPorItem.get(Number(tareaItem.item_id));
+          if (
+            reserva &&
+            tareaItem.categoria === "Insumo" &&
+            Number(tareaItem.cantidad_real || 0) >= 0
+          ) {
+            await invService.registrarConsumoObservado({
+              tarea_id: tareaId,
+              tarea_item_id: tareaItem.id,
+              reserva_id: reserva.id,
+              item_id: tareaItem.item_id,
+              cantidad_observada: Number(tareaItem.cantidad_real || 0),
+            }, { transaction: t });
+          }
         }
       }
     }
@@ -928,28 +1081,48 @@ exports.completarTarea = async (currentUser, tareaId, body, io) => {
 exports.verificarTarea = async (currentUser, tareaId, body, io) => {
   if (!["Propietario", "Tecnico"].includes(currentUser.role)) throw forbidden();
   
-  // ✅ 1. Extraemos 'detalle' del body (antes no se hacía)
-  const { comentario, force = false, detalle, items: itemsReal = [] } = body || {};
-
-  const tarea = await models.Tarea.findByPk(tareaId, {
-    include: [
-      { model: models.TipoActividad, attributes: ["codigo", "nombre"] },
-      { model: models.Lote, attributes: ["id", "nombre"] },
-    ],
-  });
-  if (!tarea || tarea.estado !== "Completada") throw badRequest("La tarea debe estar Completada para verificar.");
-  const tipoCodigo = String(tarea.TipoActividad?.codigo || "").toLowerCase();
-
-  // Verificar si ya se descontó inventario
-  const yaMovido = await models.InventarioMovimiento.findOne({
-    where: {
-      tipo: "SALIDA",
-      referencia: { [Op.contains]: { tarea_id: tareaId } },
-    },
-  });
+  const { comentario, detalle, items: itemsReal = [] } = body || {};
+  let tarea = null;
+  let tipoCodigo = "";
+  let inventarioResultado = null;
+  let produccionResultado = null;
+  let verificacionAplicada = false;
 
   await sequelize.transaction(async (t) => {
-    // ✅ 2.1 Guardar ajustes finales de insumos (cantidad real) desde modal de verificación
+    tarea = await models.Tarea.findByPk(tareaId, {
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    if (!tarea) throw notFound("Tarea no encontrada");
+
+    const [tipoActividad, lote] = await Promise.all([
+      models.TipoActividad.findByPk(tarea.tipo_id, {
+        attributes: ["codigo", "nombre"],
+        transaction: t,
+      }),
+      models.Lote.findByPk(tarea.lote_id, {
+        attributes: ["id", "nombre"],
+        transaction: t,
+      }),
+    ]);
+    tarea.TipoActividad = tipoActividad;
+    tarea.Lote = lote;
+
+    tipoCodigo = String(tarea.TipoActividad?.codigo || "").toLowerCase();
+    if (tarea.estado === "Verificada") {
+      if (tipoCodigo === "cosecha") {
+        produccionResultado = await prodService.crearProduccionDesdeTarea(tarea.id, {
+          transaction: t,
+        });
+      }
+      return;
+    }
+
+    if (tarea.estado !== "Completada") {
+      throw badRequest("La tarea debe estar Completada para verificar.");
+    }
+
+    // 1. Guardar ajustes finales de insumos desde modal de verificación
     if (Array.isArray(itemsReal) && itemsReal.length > 0) {
       for (const itemInput of itemsReal) {
         const whereItem = itemInput?.id
@@ -975,11 +1148,9 @@ exports.verificarTarea = async (currentUser, tareaId, body, io) => {
       }
     }
 
-    // ✅ 2. Actualizar Detalles (Checks finales como Herramientas Desinfectadas)
-    // Si el frontend envió correcciones o validaciones finales, las guardamos ahora.
+    // 2. Actualizar detalles finales.
     if (detalle && Object.keys(detalle).length > 0) {
         const detallesActuales = tarea.detalles || {};
-        // Mezclamos lo viejo con lo nuevo
         const nuevosDetalles = { ...detallesActuales, ...detalle };
 
         if (tipoCodigo === "maleza" && nuevosDetalles.metodo !== undefined) {
@@ -994,59 +1165,72 @@ exports.verificarTarea = async (currentUser, tareaId, body, io) => {
         }
     }
 
-    // 3. Registrar consumo/uso real en inventario
-    if (!yaMovido) {
-      const items = await models.TareaItem.findAll({
-        where: { tarea_id: tareaId },
-        include: [models.InventarioItem],
-        transaction: t
-      });
+    // 3. Confirmar consumo contra Inventario V2.
+    const reservas = await models.ReservaInventario.findAll({
+      where: { tarea_id: tareaId },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
+    const reservaPorTareaItem = new Map(
+      reservas
+        .filter((reserva) => Number(reserva.tarea_item_id || 0) > 0)
+        .map((reserva) => [Number(reserva.tarea_item_id), reserva])
+    );
+    const reservaPorItem = new Map(reservas.map((reserva) => [Number(reserva.item_id), reserva]));
 
-      for (const ti of items) {
-        const cantidadAUsar = Number(ti.cantidad_real) > 0 ? Number(ti.cantidad_real) : Number(ti.cantidad_planificada);
-        if (!(cantidadAUsar > 0) || !ti.InventarioItem) continue;
+    const itemsTarea = await models.TareaItem.findAll({
+      where: { tarea_id: tareaId },
+      transaction: t,
+      lock: t.LOCK.UPDATE,
+    });
 
-        const referenciaMov = { tarea_id: tareaId, lote_id: tarea.lote_id, usuario_id: currentUser.sub };
+    const confirmaciones = [];
+    for (const tareaItem of itemsTarea) {
+      const cantidadConfirmada = Number(tareaItem.cantidad_real) > 0
+        ? Number(tareaItem.cantidad_real)
+        : Number(tareaItem.cantidad_planificada);
+      const reserva = reservaPorTareaItem.get(Number(tareaItem.id)) || reservaPorItem.get(Number(tareaItem.item_id));
 
-        // Insumos: descuentan stock real.
-        if (ti.categoria === "Insumo") {
-          try {
-            await invService._moverStock({
-              t,
-              item: ti.InventarioItem,
-              tipo: "SALIDA",
-              cantidad: cantidadAUsar,
-              unidad_id: ti.unidad_id,
-              motivo: `Consumo Tarea #${tareaId} (${tarea.titulo || 'Sin titulo'})`,
-              referencia: referenciaMov
-            });
-          } catch (e) {
-            // En force, permitimos continuar con la verificación aunque haya faltante.
-            if (force && /stock insuficiente/i.test(String(e?.message || ""))) {
-              continue;
-            }
-            throw badRequest(`Stock insuficiente para ${ti.InventarioItem.nombre}.`);
-          }
-          continue;
+      if (!reserva) {
+        if (tareaItem.categoria === "Insumo" && cantidadConfirmada > 0) {
+          inventarioResultado = {
+            resultado_global: "MANUAL_REQUIRED",
+            consumo_id: null,
+            movimiento_id: null,
+            cantidad_confirmada: "0.000",
+            cantidad_liberada: "0.000",
+            incidencias: [{
+              tipo: "RESERVA_REQUERIDA",
+              tarea_item_id: tareaItem.id,
+              item_id: tareaItem.item_id,
+              mensaje: "La tarea tiene consumo sin reserva previa en Inventario V2",
+            }],
+            detalle: [],
+          };
+          return;
         }
+        continue;
+      }
 
-        // Recursos no consumibles (Herramienta/Equipo): solo trazabilidad en historial.
-        await models.InventarioMovimiento.create({
-          item_id: ti.InventarioItem.id,
-          lote_id: null,
-          tipo: "SALIDA",
-          cantidad: cantidadAUsar,
-          unidad_id: ti.unidad_id,
-          factor_a_unidad_base: 1,
-          cantidad_en_base: cantidadAUsar.toFixed(3),
-          stock_resultante: Number(ti.InventarioItem.stock_actual).toFixed(3),
-          motivo: `Uso recurso Tarea #${tareaId} (${tarea.titulo || 'Sin titulo'})`,
-          referencia: referenciaMov,
-        }, { transaction: t });
+      confirmaciones.push({
+        reserva_id: reserva.id,
+        cantidad_consumida_confirmada: Math.max(0, cantidadConfirmada),
+      });
+    }
+
+    if (confirmaciones.length > 0) {
+      inventarioResultado = await invService.confirmarConsumoTarea({
+        tarea_id: tareaId,
+        items: confirmaciones,
+        actor: currentUser,
+      }, { transaction: t });
+
+      if (inventarioResultado.resultado_global !== "CONFIRMADO") {
+        return;
       }
     }
 
-    // 4. Cambiar Estado a Verificada
+    // 4. Cambiar estado a Verificada.
     tarea.estado = "Verificada";
     await tarea.save({ transaction: t });
 
@@ -1057,7 +1241,21 @@ exports.verificarTarea = async (currentUser, tareaId, body, io) => {
       comentario,
       fecha: new Date()
     }, { transaction: t });
+
+    if (tipoCodigo === "cosecha") {
+      produccionResultado = await prodService.crearProduccionDesdeTarea(tarea.id, {
+        transaction: t,
+      });
+    }
+    verificacionAplicada = true;
   });
+  if (inventarioResultado && inventarioResultado.resultado_global !== "CONFIRMADO") {
+    return inventarioResultado;
+  }
+  if (!tarea) throw notFound("Tarea no encontrada");
+  if (!verificacionAplicada) {
+    return await exports.obtenerTarea(currentUser, tareaId);
+  }
   const asignados = await getAsignadosIds(tareaId);
   const destinatarios = uniqIds([tarea.creador_id, ...asignados]);
 
@@ -1083,7 +1281,11 @@ exports.verificarTarea = async (currentUser, tareaId, body, io) => {
 
 
   emitTarea(io, tareaId, "estado", { estado: "Verificada" });
-  return await exports.obtenerTarea(currentUser, tareaId);
+  const out = await exports.obtenerTarea(currentUser, tareaId);
+  if (produccionResultado) {
+    out.produccion = produccionResultado.producciones;
+  }
+  return out;
 };
 // =====================================================================
 // 🔍 CONSULTAS (Lectura y Mapeo DTO)
@@ -1185,6 +1387,8 @@ exports.obtenerTarea = async (currentUser, id) => {
     };
   }
 
+  response.produccion = (await prodService.listarProduccionPorTarea(id)).producciones;
+
   return response;
 };
 
@@ -1209,6 +1413,20 @@ exports.listarTareas = async (currentUser, query = {}) => {
   const page = Number.isFinite(pageRaw) && pageRaw > 0 ? Math.trunc(pageRaw) : 1;
   const limit = Math.min(100, Number.isFinite(limitRaw) && limitRaw > 0 ? Math.trunc(limitRaw) : 10);
   const offset = (page - 1) * limit;
+  const scopedFincaIds = await listScopedFincaIds(currentUser);
+
+  if (!scopedFincaIds.length) {
+    return {
+      data: [],
+      total: 0,
+      page,
+      limit,
+      totalPages: 1,
+    };
+  }
+  if (finca_id && !scopedFincaIds.includes(Number(finca_id))) {
+    throw forbidden("No tienes acceso a la finca filtrada");
+  }
 
   const where = {};
   if (lote_id) where.lote_id = Number(lote_id);
@@ -1268,7 +1486,10 @@ exports.listarTareas = async (currentUser, query = {}) => {
         attributes: ["id", "nombre"],
       },
     ],
-    ...(finca_id ? { where: { finca_id: Number(finca_id) }, required: true } : {}),
+    where: {
+      finca_id: finca_id ? Number(finca_id) : { [Op.in]: scopedFincaIds },
+    },
+    required: true,
   };
 
   const includeAsignacionBase = {
@@ -1422,6 +1643,11 @@ exports.cancelarTarea = async (currentUser, id, body, io) => {
       comentario: body.motivo || "Cancelada manualmente",
       fecha: new Date()
     }, { transaction: t });
+
+    await invService.cancelarReservasDeTarea({
+      tarea_id: tarea.id,
+      actor: currentUser,
+    }, { transaction: t });
   });
 
   if (io) emitTarea(io, id, "estado", { estado: "Cancelada" });
@@ -1470,7 +1696,7 @@ exports.configurarItems = async (tareaId, items, user, io) => {
     throw forbidden("No autorizado para configurar items de la tarea");
   }
 
-  const tarea = await models.Tarea.findByPk(tareaId, { attributes: ["id"] });
+  const tarea = await models.Tarea.findByPk(tareaId, { attributes: ["id", "estado"] });
   if (!tarea) throw notFound("Tarea no encontrada");
 
   if (!Array.isArray(items)) {
@@ -1516,7 +1742,13 @@ exports.configurarItems = async (tareaId, items, user, io) => {
     throw badRequest(`Inventario no existe para id(s): ${faltantes.join(", ")}`);
   }
 
+  let inventarioReserva = null;
   await sequelize.transaction(async (t) => {
+    await invService.cancelarReservasDeTarea({
+      tarea_id: tareaId,
+      actor: user,
+    }, { transaction: t });
+
     await models.TareaItem.destroy({
       where: { tarea_id: tareaId },
       transaction: t,
@@ -1538,6 +1770,12 @@ exports.configurarItems = async (tareaId, items, user, io) => {
     });
 
     await models.TareaItem.bulkCreate(payload, { transaction: t });
+    inventarioReserva = await intentarReservarInventarioParaTarea({
+      tareaId,
+      actor: user,
+      estadoTarea: tarea.estado,
+      transaction: t,
+    });
   });
 
   const guardados = await models.TareaItem.findAll({
@@ -1551,6 +1789,7 @@ exports.configurarItems = async (tareaId, items, user, io) => {
 
   const response = {
     tarea_id: tareaId,
+    inventario_reserva: inventarioReserva,
     items: guardados.map((it) => ({
       id: it.id,
       inventario_id: it.item_id,
@@ -1686,13 +1925,13 @@ exports.actualizarDetalles = async (currentUser, tareaId, body, io) => {
 async function crearItemsTarea(t, tareaId, items) {
   const records = [];
   for (const it of items) {
-    const itemDB = await models.InventarioItem.findByPk(it.item_id);
+    const itemDB = await models.InventarioItem.findByPk(it.item_id, { transaction: t });
     if (!itemDB) continue;
     
     // Buscar unidad si viene código
     let unidadId = it.unidad_id;
     if (!unidadId && it.unidad_codigo) {
-        const u = await models.Unidad.findOne({ where: { codigo: it.unidad_codigo } });
+        const u = await models.Unidad.findOne({ where: { codigo: it.unidad_codigo }, transaction: t });
         if (u) unidadId = u.id;
     }
 

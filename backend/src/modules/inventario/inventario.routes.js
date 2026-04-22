@@ -26,6 +26,10 @@ router.get('/alertas/stock-bajo', requireAuth, requireRole('Propietario','Tecnic
 
 // 2. Rutas Dinámicas (con :id)
 router.post('/items', requireAuth, inventarioWriteLimiter, requireRole('Propietario','Tecnico'), controller.crearItem);
+router.post('/reservas', requireAuth, inventarioWriteLimiter, requireRole('Propietario','Tecnico'), controller.reservarInventarioParaTarea);
+router.post('/consumos/observados', requireAuth, inventarioWriteLimiter, requireRole('Propietario','Tecnico','Trabajador'), controller.registrarConsumoObservado);
+router.post('/consumos/confirmar', requireAuth, inventarioWriteLimiter, requireRole('Propietario','Tecnico'), controller.confirmarConsumoTarea);
+router.post('/reservas/cancelar', requireAuth, inventarioWriteLimiter, requireRole('Propietario','Tecnico'), controller.cancelarReservasDeTarea);
 router.patch('/items/:id', requireAuth, inventarioWriteLimiter, requireRole('Propietario','Tecnico'), controller.editarItem);
 router.post('/items/:id/ajustes', requireAuth, inventarioAjustesLimiter, requireRole('Propietario','Tecnico'), controller.ajustarStock);
 router.patch('/lotes/:loteId', requireAuth, inventarioWriteLimiter, requireRole('Propietario','Tecnico'), controller.editarLote);

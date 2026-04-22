@@ -1,17 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
-  CalendarDays,
-  CircleDollarSign,
-  NotebookPen,
-  Package2,
+  CircleOff,
   ReceiptText,
-  Rows3,
-  Tag,
-  UserRound,
   Wallet,
 } from "lucide-react";
-import { obtenerVenta } from "../api/apiClient";
+import { cancelarVenta, obtenerVenta } from "../api/apiClient";
 import useToast from "../hooks/useToast";
 import useAuthStore from "../store/authStore";
 import PageIntro from "../components/app/PageIntro";
@@ -21,36 +15,7 @@ import Badge from "../components/ui/Badge";
 import VentanaModal from "../components/ui/VentanaModal";
 import ModalLiquidacionVenta from "../components/ventas/ModalLiquidacionVenta";
 import ModalPagoVenta from "../components/ventas/ModalPagoVenta";
-import {
-  Tabla,
-  TablaCabecera,
-  TablaHead,
-  TablaCuerpo,
-  TablaFila,
-  TablaCelda,
-  TablaVacia,
-} from "../components/ui/Tabla";
-
-function fmtDate(value) {
-  if (!value) return "—";
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("es-EC", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-}
-
-function fmtMoney(value) {
-  const n = Number(value || 0);
-  return new Intl.NumberFormat("es-EC", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number.isFinite(n) ? n : 0);
-}
+import DetalleVentaContenido from "../components/ventas/DetalleVentaContenido";
 
 function titleCaseLabel(value) {
   if (!value) return "—";
@@ -59,24 +24,10 @@ function titleCaseLabel(value) {
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
-function tipoLabel(value) {
-  if (!value) return "—";
-  const map = {
-    EXPORTACION: "Exportacion",
-    NACIONAL: "Nacional",
-  };
-  return map[String(value).toUpperCase()] || titleCaseLabel(value);
-}
-
-function formaPagoLabel(value) {
-  if (!value) return "—";
-  return titleCaseLabel(value);
-}
-
 function estadoUi(value) {
   const raw = String(value || "").toUpperCase();
   if (raw === "LIQUIDADA") {
-    return { label: "Pendiente", variante: "pendiente" };
+    return { label: "Liquidada", variante: "liquidada" };
   }
   if (raw === "PAGADA") {
     return { label: "Pagada", variante: "pagada" };
@@ -88,18 +39,6 @@ function estadoUi(value) {
     return { label: "Cancelada", variante: "cancelada" };
   }
   return { label: titleCaseLabel(value), variante: String(value || "").toLowerCase() || "default" };
-}
-
-function iconColor(icon) {
-  if (icon === CalendarDays) return "text-blue-600";
-  if (icon === UserRound) return "text-slate-500";
-  if (icon === Tag) return "text-emerald-600";
-  if (icon === CircleDollarSign) return "text-emerald-600";
-  if (icon === Package2) return "text-amber-600";
-  if (icon === NotebookPen) return "text-sky-600";
-  if (icon === Rows3) return "text-violet-600";
-  if (icon === FileText) return "text-slate-500";
-  return "text-slate-500";
 }
 
 function modalTitle(title) {
@@ -124,6 +63,7 @@ export default function DetalleVenta() {
 
   const [modalLiquidacionAbierto, setModalLiquidacionAbierto] = useState(false);
   const [modalPagoAbierto, setModalPagoAbierto] = useState(false);
+  const [cancelando, setCancelando] = useState(false);
 
   const cargarVenta = useCallback(async () => {
     try {
@@ -159,10 +99,6 @@ export default function DetalleVenta() {
     }
   }, [searchParams, venta, isOwner]);
 
-  const detalles = useMemo(
-    () => (Array.isArray(venta?.detalles) ? venta.detalles : []),
-    [venta]
-  );
   const estadoView = useMemo(() => estadoUi(venta?.estado), [venta?.estado]);
 
   const onVentaActualizada = (updatedVenta) => {
@@ -172,8 +108,25 @@ export default function DetalleVenta() {
     limpiarAccionQuery();
   };
 
+  const onCancelarVenta = async () => {
+    if (!venta?.id) return;
+    const ok = window.confirm(`¿Seguro que quieres cancelar la venta ${venta.numero_factura}?`);
+    if (!ok) return;
+
+    try {
+      setCancelando(true);
+      const res = await cancelarVenta(venta.id);
+      setVenta(res?.data || null);
+      toast.success("Venta cancelada");
+    } catch (error) {
+      toast.error(error?.response?.data?.message || "No se pudo cancelar la venta");
+    } finally {
+      setCancelando(false);
+    }
+  };
+
   return (
-    <section className="-m-4 sm:-m-6 lg:-m-8 bg-slate-50 min-h-screen p-4 sm:p-6 lg:p-8">
+    <section className="-mx-4 -mb-4 sm:-mx-6 sm:-mb-6 lg:-mx-8 lg:-mb-8 bg-slate-50 min-h-screen px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8">
       <div className="mx-auto max-w-[1400px] rounded-3xl border border-slate-200 bg-white p-4 sm:p-6 lg:p-8 shadow-sm">
         <div className="mb-6">
           <LinkVolver to={`${base}/ventas`} label="Volver a ventas" />
@@ -215,123 +168,23 @@ export default function DetalleVenta() {
                     Registrar pago
                   </Boton>
                 )}
+                {isOwner && ["PENDIENTE", "LIQUIDADA"].includes(String(venta.estado || "").toUpperCase()) && (
+                  <Boton variante="outlinePeligro" onClick={onCancelarVenta} cargando={cancelando}>
+                    <CircleOff className="mr-2 h-4 w-4" />
+                    Cancelar venta
+                  </Boton>
+                )}
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(260px,30%)_minmax(0,70%)]">
-              <div className="space-y-6">
-                <div className="overflow-hidden rounded-2xl border border-slate-200">
-                  <ResumenTabla
-                    rows={[
-                      { icon: CalendarDays, label: "Fecha", value: fmtDate(venta.created_at || venta.fecha_entrega) },
-                      { icon: UserRound, label: "Cliente", value: venta.cliente?.nombre || "—" },
-                      { icon: Tag, label: "Tipo", value: tipoLabel(venta.tipo_venta) },
-                      { icon: CircleDollarSign, label: "Forma de pago", value: formaPagoLabel(venta.forma_pago) },
-                      ...(venta.observacion_pago
-                        ? [{ icon: NotebookPen, label: "Observación de pago", value: venta.observacion_pago }]
-                        : []),
-                      { icon: Rows3, label: "Estado", value: <Badge variante={estadoView.variante}>{estadoView.label}</Badge> },
-                    ]}
-                  />
-                </div>
+            <DetalleVentaContenido venta={venta} />
 
-                <div className="overflow-hidden rounded-2xl border border-slate-200">
-                  <ResumenTabla
-                    rows={[
-                      {
-                        icon: Package2,
-                        iconClass: "text-amber-600",
-                        label: "Gavetas entregadas",
-                        value: venta.gavetas_entregadas ?? "—",
-                      },
-                      {
-                        icon: Package2,
-                        iconClass: "text-rose-600",
-                        label: "Gavetas devueltas",
-                        value: venta.gavetas_devueltas ?? "—",
-                      },
-                      {
-                        icon: Package2,
-                        iconClass: "text-emerald-600",
-                        label: "Gavetas útiles",
-                        value: venta.gavetas_utiles ?? "—",
-                      },
-                    ]}
-                  />
-                </div>
-
-                {venta.observacion ? (
-                  <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
-                    <span className="font-bold text-slate-900">Observación:</span>{" "}
-                    {venta.observacion}
-                  </div>
-                ) : null}
+            {venta.observacion ? (
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+                <span className="font-bold text-slate-900">Observación:</span>{" "}
+                {venta.observacion}
               </div>
-
-              <div className="space-y-4">
-                <div className="overflow-hidden rounded-2xl border border-slate-200">
-                  <ResumenTabla
-                    rows={[
-                      { icon: NotebookPen, label: "Número de recibo", value: venta.numero_recibo || "—" },
-                      { icon: CalendarDays, label: "Fecha entrega", value: fmtDate(venta.fecha_entrega) },
-                      { icon: Package2, label: "Lote", value: venta.lote?.nombre || "—" },
-                    ]}
-                    compact
-                  />
-                </div>
-
-                <Tabla>
-                  <TablaCabecera>
-                    <TablaHead>Clase</TablaHead>
-                    <TablaHead align="right">Peso (kg)</TablaHead>
-                    <TablaHead align="right">Precio</TablaHead>
-                    <TablaHead align="right">Subtotal</TablaHead>
-                  </TablaCabecera>
-                  <TablaCuerpo>
-                    {detalles.length === 0 ? (
-                      <TablaVacia mensaje="Aún no hay liquidación registrada." colSpan={4} />
-                    ) : (
-                      detalles.map((d) => (
-                        <TablaFila key={d.id}>
-                          <TablaCelda className="font-semibold text-slate-800">
-                            {titleCaseLabel(d.clase_label || d.clase)}
-                          </TablaCelda>
-                          <TablaCelda align="right" className="font-mono">
-                            {d.peso_kg}
-                          </TablaCelda>
-                          <TablaCelda align="right" className="font-mono">
-                            {fmtMoney(d.precio_unitario)}
-                          </TablaCelda>
-                          <TablaCelda align="right" className="font-mono font-bold text-slate-900">
-                            {fmtMoney(d.subtotal)}
-                          </TablaCelda>
-                        </TablaFila>
-                      ))
-                    )}
-                  </TablaCuerpo>
-                </Tabla>
-
-                <div className="flex justify-end">
-                  <div className="min-w-[240px] overflow-hidden rounded-2xl border border-slate-200">
-                    <div className="grid grid-cols-[1fr_auto] bg-slate-50">
-                      <div className="flex items-center justify-center px-4 py-3 text-base font-bold text-slate-900">
-                        Total
-                      </div>
-                      <div className="border-l border-slate-200 px-4 py-3 text-center text-lg font-bold text-slate-900">
-                        {fmtMoney(venta.total)}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {venta.reclasificacion ? (
-                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                    Reclasificación aplicada: <span className="font-semibold">{venta.reclasificacion.descripcion}</span>
-                    {" "}({venta.reclasificacion.gavetas} gavetas).
-                  </div>
-                ) : null}
-              </div>
-            </div>
+            ) : null}
           </div>
         )}
       </div>
@@ -378,26 +231,5 @@ export default function DetalleVenta() {
         />
       </VentanaModal>
     </section>
-  );
-}
-
-function ResumenTabla({ rows = [], compact = false }) {
-  return (
-    <div className="divide-y divide-slate-200">
-      {rows.map((row) => (
-        <div
-          key={row.label}
-          className={`grid grid-cols-[minmax(150px,42%)_1fr] ${compact ? "px-4 py-3" : "px-4 py-3.5"}`}
-        >
-          <div className="flex items-center gap-2 pr-3 text-sm font-bold text-slate-900">
-            {row.icon ? (
-              <row.icon className={`h-4 w-4 ${row.iconClass || iconColor(row.icon)}`} />
-            ) : null}
-            <span>{row.label}:</span>
-          </div>
-          <div className="flex items-center text-sm font-medium text-slate-700 break-words">{row.value ?? "—"}</div>
-        </div>
-      ))}
-    </div>
   );
 }

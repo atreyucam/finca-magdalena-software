@@ -7,7 +7,11 @@ const ITEMS_NAVEGACION = [
   { to: `${BASE_URL}/dashboard`, label: "Dashboard" },
   { to: `${BASE_URL}/tareas`, label: "Tareas" },
   { to: `${BASE_URL}/inventario`, label: "Inventario" },
-  { to: `${BASE_URL}/compras`, label: "Compras" },
+  {
+    to: `${BASE_URL}/compras`,
+    label: "Compras",
+    children: [{ to: `${BASE_URL}/compras/proveedores`, label: "Proveedores" }],
+  },
   {
     to: `${BASE_URL}/ventas`,
     label: "Ventas",
@@ -15,7 +19,11 @@ const ITEMS_NAVEGACION = [
   },
   { to: `${BASE_URL}/produccion`, label: "Producción" },
   { to: `${BASE_URL}/usuarios`, label: "Usuarios" },
-  { to: `${BASE_URL}/pagos`, label: "Pagos" },
+  {
+    to: `${BASE_URL}/pagos`,
+    label: "Pagos",
+    children: [{ to: `${BASE_URL}/pagos?tab=historial`, label: "Pagos realizados" }],
+  },
   { to: `${BASE_URL}/metricas`, label: "Reportes" },
   { to: `${BASE_URL}/notificaciones`, label: "Notificaciones" },
 ];

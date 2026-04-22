@@ -3,7 +3,7 @@ const service = require('./lotes.services');
 
 exports.crearLote = async (req, res, next) => {
   try {
-    res.status(201).json(await service.crearLote(req.body));
+    res.status(201).json(await service.crearLote(req.user, req.body));
   } catch (err) {
     next(err);
   }
@@ -11,7 +11,7 @@ exports.crearLote = async (req, res, next) => {
 
 exports.listarLotes = async (req, res, next) => {
   try {
-    res.json(await service.listarLotes());
+    res.json(await service.listarLotes(req.user));
   } catch (err) {
     next(err);
   }
@@ -23,7 +23,7 @@ exports.obtenerLote = async (req, res, next) => {
   try {
     const { incluirTareas, page, limit } = req.query;
 
-    const out = await service.obtenerLote(+req.params.id, {
+    const out = await service.obtenerLote(req.user, +req.params.id, {
       incluirTareas: incluirTareas === '1' || incluirTareas === 'true',
       page: page ? +page : 1,
       limit: limit ? +limit : 15,
@@ -36,7 +36,7 @@ exports.obtenerLote = async (req, res, next) => {
 
 exports.editarLote = async (req, res, next) => {
   try {
-    res.json(await service.editarLote(+req.params.id, req.body));
+    res.json(await service.editarLote(req.user, +req.params.id, req.body));
   } catch (err) {
     next(err);
   }
@@ -45,7 +45,7 @@ exports.editarLote = async (req, res, next) => {
 // 🔹 NUEVO: toggle Activo/Inactivo
 exports.cambiarEstadoLote = async (req, res, next) => {
   try {
-    const out = await service.cambiarEstadoLote(+req.params.id);
+    const out = await service.cambiarEstadoLote(req.user, +req.params.id);
     res.json(out);
   } catch (err) {
     next(err);

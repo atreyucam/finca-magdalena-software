@@ -28,7 +28,7 @@ function paginateRows(rows, pageRaw, pageSizeRaw) {
 exports.reporteAbastecimientoCompras = async (_currentUser, query = {}) => {
   const globalFilters = await resolveGlobalFilters(query);
   const where = {
-    ...buildDateFilter("fecha_compra", globalFilters.desde, globalFilters.hasta),
+    ...buildDateFilter("fecha", globalFilters.desde, globalFilters.hasta),
   };
 
   const [compras, proveedoresActivos] = await Promise.all([
@@ -54,10 +54,11 @@ exports.reporteAbastecimientoCompras = async (_currentUser, query = {}) => {
     return {
       id: Number(raw.id),
       numero_factura: raw.numero_factura,
-      fecha_compra: raw.fecha_compra,
+      fecha_compra: raw.fecha || raw.fecha_compra,
       subtotal: toMoney(raw.subtotal),
       total: toMoney(raw.total),
       estado: raw.estado,
+      forma_pago: raw.forma_pago || null,
       proveedor: raw.proveedor
         ? {
             id: Number(raw.proveedor.id),

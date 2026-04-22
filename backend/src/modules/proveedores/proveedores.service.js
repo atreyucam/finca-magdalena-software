@@ -70,6 +70,24 @@ function mapProveedor(row) {
   };
 }
 
+async function contarComprasProveedor(proveedorId) {
+  const total = await models.Compra.count({
+    where: { proveedor_id: proveedorId },
+  });
+  return Number(total || 0);
+}
+
+async function enrichProveedor(row) {
+  const proveedor = mapProveedor(row);
+  const comprasRegistradas = await contarComprasProveedor(row.id);
+  return {
+    ...proveedor,
+    compras_registradas: comprasRegistradas,
+    puede_eliminar: comprasRegistradas === 0,
+    puede_desactivar: comprasRegistradas > 0 && proveedor.activo,
+  };
+}
+
 exports.crearProveedor = async (payload = {}) => {
   const nombre = normalizeText(payload.nombre);
   if (!nombre) throw badRequest("Nombre o razon social es obligatorio");
@@ -85,7 +103,56 @@ exports.crearProveedor = async (payload = {}) => {
 
   try {
     const row = await models.Proveedor.create(data);
-    return mapProveedor(row);
+    return enrichProveedor(row);
+  } catch (error) {
+    if (error?.name === "SequelizeUniqueConstraintError") {
+      throw conflict("Ya existe un proveedor con ese RUC/identificacion");
+    }
+    throw error;
+  }
+};
+
+exports.editarProveedor = async (id, payload = {}) => {
+  const proveedorId = Number(id);
+  if (!Number.isInteger(proveedorId) || proveedorId <= 0) throw badRequest("ID de proveedor invalido");
+
+  const row = await models.Proveedor.findByPk(proveedorId);
+  if (!row) {
+    const e = new Error("Proveedor no encontrado");
+    e.status = 404;
+    e.code = "NOT_FOUND";
+    throw e;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, "nombre")) {
+    const nombre = normalizeText(payload.nombre);
+    if (!nombre) throw badRequest("Nombre o razon social es obligatorio");
+    row.nombre = nombre;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, "ruc")) {
+    row.ruc = normalizeRuc(payload.ruc);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, "telefono")) {
+    row.telefono = normalizePhone(payload.telefono);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, "correo")) {
+    row.correo = normalizeEmail(payload.correo);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, "direccion")) {
+    row.direccion = normalizeText(payload.direccion);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(payload, "activo")) {
+    row.activo = payload.activo === false ? false : true;
+  }
+
+  try {
+    await row.save();
+    return enrichProveedor(row);
   } catch (error) {
     if (error?.name === "SequelizeUniqueConstraintError") {
       throw conflict("Ya existe un proveedor con ese RUC/identificacion");
@@ -132,4 +199,64 @@ exports.listarProveedores = async (query = {}) => {
     totalPages: Math.max(1, Math.ceil(count / pageSize)),
     data: rows.map(mapProveedor),
   };
+};
+
+exports.obtenerProveedor = async (id) => {
+  const proveedorId = Number(id);
+  if (!Number.isInteger(proveedorId) || proveedorId <= 0) throw badRequest("ID de proveedor invalido");
+
+  const row = await models.Proveedor.findByPk(proveedorId);
+  if (!row) {
+    const e = new Error("Proveedor no encontrado");
+    e.status = 404;
+    e.code = "NOT_FOUND";
+    throw e;
+  }
+
+  return enrichProveedor(row);
+};
+
+exports.desactivarProveedor = async (id) => {
+  const proveedorId = Number(id);
+  if (!Number.isInteger(proveedorId) || proveedorId <= 0) throw badRequest("ID de proveedor invalido");
+
+  const row = await models.Proveedor.findByPk(proveedorId);
+  if (!row) {
+    const e = new Error("Proveedor no encontrado");
+    e.status = 404;
+    e.code = "NOT_FOUND";
+    throw e;
+  }
+
+  const comprasRegistradas = await contarComprasProveedor(proveedorId);
+  if (comprasRegistradas === 0) {
+    throw conflict("Este proveedor no tiene facturas registradas. Debe eliminarse en lugar de desactivarse");
+  }
+
+  if (!row.activo) return enrichProveedor(row);
+
+  row.activo = false;
+  await row.save();
+  return enrichProveedor(row);
+};
+
+exports.eliminarProveedor = async (id) => {
+  const proveedorId = Number(id);
+  if (!Number.isInteger(proveedorId) || proveedorId <= 0) throw badRequest("ID de proveedor invalido");
+
+  const row = await models.Proveedor.findByPk(proveedorId);
+  if (!row) {
+    const e = new Error("Proveedor no encontrado");
+    e.status = 404;
+    e.code = "NOT_FOUND";
+    throw e;
+  }
+
+  const comprasRegistradas = await contarComprasProveedor(proveedorId);
+  if (comprasRegistradas > 0) {
+    throw conflict("No se puede eliminar un proveedor con facturas registradas. Debes desactivarlo");
+  }
+
+  await row.destroy();
+  return { ok: true, id: proveedorId };
 };

@@ -333,7 +333,11 @@ export const buscarLoteInventario = (itemId, params = {}) =>
 
 // ================= PROVEEDORES =================
 export const listarProveedores = (params = {}) => api.get("/proveedores", { params });
+export const obtenerProveedor = (id) => api.get(`/proveedores/${id}`);
 export const crearProveedor = (data) => api.post("/proveedores", data);
+export const editarProveedor = (id, data) => api.patch(`/proveedores/${id}`, data);
+export const desactivarProveedor = (id) => api.patch(`/proveedores/${id}/desactivar`);
+export const eliminarProveedor = (id) => api.delete(`/proveedores/${id}`);
 
 // ================= CLIENTES =================
 export const listarClientes = (params = {}) => api.get("/clientes", { params });
@@ -354,6 +358,7 @@ export const obtenerVenta = (id) => api.get(`/ventas/${id}`);
 export const crearEntregaVenta = (data) => api.post("/ventas", data);
 export const liquidarVenta = (id, data) => api.patch(`/ventas/${id}/liquidacion`, data);
 export const pagarVenta = (id, data) => api.patch(`/ventas/${id}/pago`, data);
+export const cancelarVenta = (id) => api.patch(`/ventas/${id}/cancelacion`);
 export const obtenerDisponibilidadVentaLote = (loteId) =>
   api.get(`/ventas/disponibilidad/lote/${loteId}`);
 

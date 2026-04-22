@@ -8,6 +8,26 @@ exports.listarItems = async (req, res, next) => { try { res.json(await service.l
 exports.editarItem = async (req, res, next) => { try { res.json(await service.editarItem(+req.params.id, req.body)); } catch (e){ next(e);} };
 exports.ajustarStock = async (req, res, next) => { try { res.status(201).json(await service.ajustarStock(req.user, +req.params.id, req.body)); } catch (e){ next(e);} };
 exports.listarMovimientos = async (req, res, next) => { try { res.json(await service.listarMovimientos(req.query)); } catch (e){ next(e);} };
+exports.reservarInventarioParaTarea = async (req, res, next) => {
+  try {
+    res.status(201).json(await service.reservarInventarioParaTarea({ ...req.body, actor: req.user }));
+  } catch (e) { next(e); }
+};
+exports.registrarConsumoObservado = async (req, res, next) => {
+  try {
+    res.status(201).json(await service.registrarConsumoObservado(req.body));
+  } catch (e) { next(e); }
+};
+exports.confirmarConsumoTarea = async (req, res, next) => {
+  try {
+    res.json(await service.confirmarConsumoTarea({ ...req.body, actor: req.user }));
+  } catch (e) { next(e); }
+};
+exports.cancelarReservasDeTarea = async (req, res, next) => {
+  try {
+    res.json(await service.cancelarReservasDeTarea({ ...req.body, actor: req.user }));
+  } catch (e) { next(e); }
+};
 exports.prestarHerramienta = async (req, res, next) => { try { res.status(201).json(await service.prestarHerramienta(req.user, +req.params.id, req.body)); } catch (e){ next(e);} };
 exports.devolverHerramienta = async (req, res, next) => { try { res.json(await service.devolverHerramienta(req.user, +req.params.id, req.body)); } catch (e){ next(e);} };
 exports.listarNoDevueltas = async (req, res, next) => { try { res.json(await service.listarNoDevueltas()); } catch (e){ next(e);} };

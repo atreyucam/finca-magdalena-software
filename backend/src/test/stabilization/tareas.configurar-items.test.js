@@ -4,6 +4,7 @@ jest.mock("../../db", () => ({
   },
   models: {
     Tarea: { findByPk: jest.fn() },
+    TareaEstado: { create: jest.fn() },
     InventarioItem: { findAll: jest.fn() },
     TareaItem: {
       destroy: jest.fn(),
@@ -14,16 +15,20 @@ jest.mock("../../db", () => ({
   },
 }));
 
-jest.mock("../../modules/inventario/inventario.service", () => ({}));
+jest.mock("../../modules/inventario/inventario.service", () => ({
+  reservarInventarioParaTarea: jest.fn(),
+  cancelarReservasDeTarea: jest.fn(),
+}));
 jest.mock("../../modules/notificaciones/notificaciones.service", () => ({}));
 
 const { models } = require("../../db");
+const inventarioService = require("../../modules/inventario/inventario.service");
 const tareasService = require("../../modules/tareas/tareas.service");
 
 describe("tareas.service.configurarItems", () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    models.Tarea.findByPk.mockResolvedValue({ id: 77 });
+    models.Tarea.findByPk.mockResolvedValue({ id: 77, estado: "Pendiente" });
     models.InventarioItem.findAll.mockResolvedValue([
       { id: 1, categoria: "Insumo", unidad_id: 5 },
       { id: 2, categoria: "Herramienta", unidad_id: 6 },
@@ -46,6 +51,15 @@ describe("tareas.service.configurarItems", () => {
         Unidad: { id: 6, codigo: "und", nombre: "Unidad" },
       },
     ]);
+    inventarioService.cancelarReservasDeTarea.mockResolvedValue({
+      tarea_id: 77,
+      reservas_canceladas: 0,
+      detalle: [],
+    });
+    inventarioService.reservarInventarioParaTarea.mockResolvedValue({
+      resultado_global: "EXITOSA",
+      detalle: [],
+    });
   });
 
   test("guarda items válidos y responde contrato consistente", async () => {
@@ -60,7 +74,22 @@ describe("tareas.service.configurarItems", () => {
 
     expect(models.TareaItem.destroy).toHaveBeenCalledTimes(1);
     expect(models.TareaItem.bulkCreate).toHaveBeenCalledTimes(1);
+    expect(inventarioService.cancelarReservasDeTarea).toHaveBeenCalledWith(
+      expect.objectContaining({ tarea_id: 77, actor: expect.objectContaining({ role: "Tecnico" }) }),
+      expect.objectContaining({ transaction: expect.any(Object) })
+    );
+    expect(inventarioService.reservarInventarioParaTarea).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tarea_id: 77,
+        items: [
+          expect.objectContaining({ item_id: 1, cantidad: 3 }),
+          expect.objectContaining({ item_id: 2, cantidad: 1 }),
+        ],
+      }),
+      expect.objectContaining({ transaction: expect.any(Object) })
+    );
     expect(out.tarea_id).toBe(77);
+    expect(out.inventario_reserva).toMatchObject({ resultado_global: "EXITOSA" });
     expect(out.items).toHaveLength(2);
     expect(out.items[0]).toMatchObject({
       item_id: 1,
@@ -79,5 +108,15 @@ describe("tareas.service.configurarItems", () => {
       )
     ).rejects.toMatchObject({ status: 400, code: "BAD_REQUEST" });
   });
-});
 
+  test("si no hay items deja la tarea sin reserva nueva", async () => {
+    models.TareaItem.findAll.mockResolvedValue([]);
+
+    const out = await tareasService.configurarItems(77, [], { role: "Tecnico" });
+
+    expect(inventarioService.cancelarReservasDeTarea).toHaveBeenCalledTimes(1);
+    expect(inventarioService.reservarInventarioParaTarea).not.toHaveBeenCalled();
+    expect(out.inventario_reserva).toBeNull();
+    expect(out.items).toEqual([]);
+  });
+});

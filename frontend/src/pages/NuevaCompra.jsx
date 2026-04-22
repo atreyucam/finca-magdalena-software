@@ -1,19 +1,24 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Plus, Trash2, UserPlus, Box, Save } from "lucide-react";
+import { useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
-  crearCompra,
-  listarItemsInventario,
-  listarProveedores,
-} from "../api/apiClient";
+  Plus,
+  Save,
+  Search,
+  Trash2,
+  Truck,
+  XCircle,
+} from "lucide-react";
+import { crearCompra } from "../api/apiClient";
 import useToast from "../hooks/useToast";
 import useUnidades from "../hooks/useUnidades";
 import Input from "../components/ui/Input";
 import Boton from "../components/ui/Boton";
 import LinkVolver from "../components/ui/LinkVolver";
 import VentanaModal from "../components/ui/VentanaModal";
-import FormularioProveedorRapido from "../components/compras/FormularioProveedorRapido";
-import FormularioItemRapidoCompra from "../components/compras/FormularioItemRapidoCompra";
+import PageIntro from "../components/app/PageIntro";
+import SelectorProveedorCompraModal from "../components/compras/SelectorProveedorCompraModal";
+import SelectorItemCompraModal from "../components/compras/SelectorItemCompraModal";
+import { buildCompraDetalleUrl } from "../utils/compras";
 
 function hoyYmd() {
   return new Date().toISOString().slice(0, 10);
@@ -24,6 +29,8 @@ function rowFactory() {
     key: `${Date.now()}-${Math.random()}`,
     inventario_item_id: "",
     itemNombre: "",
+    categoria: "",
+    unidad: "",
     cantidad: "",
     costo_unitario: "",
   };
@@ -43,10 +50,65 @@ function round2(n) {
   return Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 }
 
+function normalizarUnidadCodigo(value) {
+  return String(value || "").trim().toUpperCase();
+}
+
+function esUnidadEntera(value) {
+  return normalizarUnidadCodigo(value) === "UND";
+}
+
+function tieneMaximoDecimales(value, maxDecimals) {
+  if (value === null || value === undefined || value === "") return true;
+  const text = String(value).trim().replace(",", ".");
+  if (!text) return true;
+  const [, decimals = ""] = text.split(".");
+  return decimals.length <= maxDecimals;
+}
+
+function sanitizarCantidadInput(value, unidad) {
+  const text = String(value ?? "");
+  if (text === "") return "";
+  if (esUnidadEntera(unidad)) {
+    return text.replace(/[^\d]/g, "");
+  }
+  return text;
+}
+
+function sanitizarCostoInput(value) {
+  const text = String(value ?? "");
+  if (text === "") return "";
+  const normalized = text.replace(",", ".");
+  const match = normalized.match(/^(\d*)(?:\.(\d{0,2})?)?/);
+  if (!match) return "";
+  const integerPart = match[1] || "";
+  const decimalPart = match[2];
+  return decimalPart !== undefined ? `${integerPart || "0"}.${decimalPart}` : integerPart;
+}
+
+function normalizeSelectedItem(item, unidades = []) {
+  if (!item?.id) return null;
+  return {
+    id: String(item.id),
+    nombre: item.nombre || "",
+    categoria: item.categoria || "",
+    unidad:
+      item.unidad ||
+      unidades.find((unidad) => String(unidad.id) === String(item.unidad_id))?.codigo ||
+      "",
+  };
+}
+
 export default function NuevaCompra() {
   const navigate = useNavigate();
+  const location = useLocation();
   const toast = useToast();
   const { unidades } = useUnidades();
+
+  const base = useMemo(
+    () => `/${location.pathname.split("/")[1] || "owner"}`,
+    [location.pathname]
+  );
 
   const [form, setForm] = useState({
     numero_factura: "",
@@ -54,98 +116,20 @@ export default function NuevaCompra() {
     fecha_compra: hoyYmd(),
     observacion: "",
   });
-  const [busquedaProveedor, setBusquedaProveedor] = useState("");
-  const [proveedores, setProveedores] = useState([]);
-  const [cargandoProveedores, setCargandoProveedores] = useState(false);
+  const [proveedorSeleccionado, setProveedorSeleccionado] = useState(null);
 
-  const [detalles, setDetalles] = useState([rowFactory()]);
-  const [itemsCatalogo, setItemsCatalogo] = useState([]);
-  const [cargandoItems, setCargandoItems] = useState(false);
-
+  const [detalles, setDetalles] = useState([]);
   const [guardando, setGuardando] = useState(false);
 
   const [modalProveedorAbierto, setModalProveedorAbierto] = useState(false);
   const [modalItemAbierto, setModalItemAbierto] = useState(false);
   const [filaItemModal, setFilaItemModal] = useState(null);
 
-  const itemsById = useMemo(
-    () => new Map(itemsCatalogo.map((i) => [String(i.id), i])),
-    [itemsCatalogo]
-  );
-  const itemsByName = useMemo(() => {
-    const m = new Map();
-    for (const it of itemsCatalogo) {
-      m.set(String(it.nombre || "").trim().toLowerCase(), it);
-    }
-    return m;
-  }, [itemsCatalogo]);
-
-  const cargarProveedores = useCallback(async (q = "") => {
-    try {
-      setCargandoProveedores(true);
-      const res = await listarProveedores({
-        q,
-        activos: "true",
-        page: 1,
-        pageSize: 60,
-      });
-      const list = res?.data?.data || [];
-      setProveedores(Array.isArray(list) ? list : []);
-    } catch (error) {
-      toast.error("No se pudieron cargar proveedores");
-    } finally {
-      setCargandoProveedores(false);
-    }
-  }, [toast]);
-
-  const cargarItems = useCallback(async () => {
-    try {
-      setCargandoItems(true);
-      const res = await listarItemsInventario({
-        q: "",
-        categoria: "all",
-        activos: "true",
-        page: 1,
-        pageSize: 500,
-        limit: 500,
-      });
-      const payload = res?.data || {};
-      const list = payload?.data || payload?.rows || payload?.items || [];
-      const clean = (Array.isArray(list) ? list : [])
-        .map((i) => ({
-          id: i.id,
-          nombre: i.nombre,
-          categoria: i.categoria,
-          unidad: i.unidad || "",
-        }))
-        .filter((i) => i.id && i.nombre);
-
-      setItemsCatalogo(clean);
-      return clean;
-    } catch (error) {
-      toast.error("No se pudo cargar el catálogo de inventario");
-      return [];
-    } finally {
-      setCargandoItems(false);
-    }
-  }, [toast]);
-
-  useEffect(() => {
-    cargarItems();
-  }, [cargarItems]);
-
-  useEffect(() => {
-    const tm = setTimeout(() => {
-      cargarProveedores(busquedaProveedor);
-    }, 250);
-    return () => clearTimeout(tm);
-  }, [busquedaProveedor, cargarProveedores]);
-
   const selectedIdsCount = useMemo(() => {
     const map = new Map();
-    detalles.forEach((r) => {
-      if (!r.inventario_item_id) return;
-      const key = String(r.inventario_item_id);
+    detalles.forEach((row) => {
+      if (!row.inventario_item_id) return;
+      const key = String(row.inventario_item_id);
       map.set(key, (map.get(key) || 0) + 1);
     });
     return map;
@@ -183,37 +167,11 @@ export default function NuevaCompra() {
   };
 
   const removeRow = (index) => {
-    setDetalles((prev) => {
-      if (prev.length <= 1) return prev;
-      return prev.filter((_, idx) => idx !== index);
-    });
+    setDetalles((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const updateRow = (index, patch) => {
-    setDetalles((prev) => prev.map((r, idx) => (idx === index ? { ...r, ...patch } : r)));
-  };
-
-  const onItemInputChange = (index, value) => {
-    const raw = String(value || "");
-    const found = itemsByName.get(raw.trim().toLowerCase());
-
-    if (!found) {
-      updateRow(index, { itemNombre: raw, inventario_item_id: "" });
-      return;
-    }
-
-    const repeated = detalles.some(
-      (r, idx) => idx !== index && String(r.inventario_item_id) === String(found.id)
-    );
-    if (repeated) {
-      toast.error("No se puede repetir el mismo item dentro de la compra");
-      return;
-    }
-
-    updateRow(index, {
-      itemNombre: found.nombre,
-      inventario_item_id: String(found.id),
-    });
+    setDetalles((prev) => prev.map((row, idx) => (idx === index ? { ...row, ...patch } : row)));
   };
 
   const getRowSubtotal = (row) => {
@@ -223,16 +181,11 @@ export default function NuevaCompra() {
     return round2(cantidad * costo);
   };
 
-  const handleProveedorCreado = async (proveedor) => {
+  const onProveedorSeleccionado = (proveedor) => {
     setModalProveedorAbierto(false);
     if (!proveedor?.id) return;
-
-    setProveedores((prev) => {
-      const rest = prev.filter((p) => String(p.id) !== String(proveedor.id));
-      return [proveedor, ...rest];
-    });
+    setProveedorSeleccionado(proveedor);
     setForm((prev) => ({ ...prev, proveedor_id: String(proveedor.id) }));
-    setBusquedaProveedor(proveedor.nombre || "");
   };
 
   const abrirModalItem = (index) => {
@@ -240,37 +193,45 @@ export default function NuevaCompra() {
     setModalItemAbierto(true);
   };
 
-  const handleItemCreado = async (item) => {
+  const abrirNuevoItem = () => {
+    const nextIndex = detalles.length;
+    addRow();
+    setFilaItemModal(nextIndex);
+    setModalItemAbierto(true);
+  };
+
+  const onItemSeleccionado = (item) => {
+    const normalized = normalizeSelectedItem(item, unidades);
+    if (!normalized || filaItemModal === null) return;
+
+    const repeated = detalles.some(
+      (row, idx) =>
+        idx !== filaItemModal &&
+        String(row.inventario_item_id || "") === String(normalized.id)
+    );
+    if (repeated) {
+      toast.error("No se puede repetir el mismo item dentro de la compra");
+      return;
+    }
+
+    updateRow(filaItemModal, {
+      inventario_item_id: normalized.id,
+      itemNombre: normalized.nombre,
+      categoria: normalized.categoria,
+      unidad: normalized.unidad,
+    });
     setModalItemAbierto(false);
-    const createdId = item?.id ? String(item.id) : null;
-    let selected = null;
+    setFilaItemModal(null);
+  };
 
-    if (createdId) {
-      const catalogo = await cargarItems();
-      selected = catalogo.find((it) => String(it.id) === createdId) || null;
+  const cerrarModalItem = () => {
+    if (filaItemModal !== null) {
+      const row = detalles[filaItemModal];
+      if (row && !row.inventario_item_id && !row.itemNombre && !row.cantidad && !row.costo_unitario) {
+        removeRow(filaItemModal);
+      }
     }
-
-    if (!selected && createdId) {
-      const unidadCodigo =
-        unidades.find((u) => String(u.id) === String(item?.unidad_id))?.codigo || "";
-      selected = {
-        id: item.id,
-        nombre: item.nombre,
-        categoria: item.categoria,
-        unidad: unidadCodigo,
-      };
-      setItemsCatalogo((prev) => {
-        const rest = prev.filter((x) => String(x.id) !== String(item.id));
-        return [selected, ...rest];
-      });
-    }
-
-    if (selected && filaItemModal !== null) {
-      updateRow(filaItemModal, {
-        inventario_item_id: String(selected.id),
-        itemNombre: selected.nombre,
-      });
-    }
+    setModalItemAbierto(false);
     setFilaItemModal(null);
   };
 
@@ -297,10 +258,16 @@ export default function NuevaCompra() {
       if (!Number.isFinite(cantidad) || cantidad <= 0) {
         throw new Error(`Cantidad invalida en la fila ${idx + 1}`);
       }
+      if (esUnidadEntera(row.unidad) && !Number.isInteger(cantidad)) {
+        throw new Error(`La cantidad debe ser entera para unidad UND en la fila ${idx + 1}`);
+      }
 
       const costo = Number(row.costo_unitario);
       if (!Number.isFinite(costo) || costo <= 0) {
         throw new Error(`Costo unitario invalido en la fila ${idx + 1}`);
+      }
+      if (!tieneMaximoDecimales(row.costo_unitario, 2)) {
+        throw new Error(`El precio unitario solo permite 2 decimales en la fila ${idx + 1}`);
       }
 
       return {
@@ -310,7 +277,7 @@ export default function NuevaCompra() {
       };
     });
 
-    const uniq = new Set(normalizados.map((d) => d.inventario_item_id));
+    const uniq = new Set(normalizados.map((detalle) => detalle.inventario_item_id));
     if (uniq.size !== normalizados.length) {
       throw new Error("No se puede repetir un item en varias filas");
     }
@@ -335,10 +302,10 @@ export default function NuevaCompra() {
       const compra = res?.data;
       toast.success("Compra registrada correctamente");
       if (compra?.id) {
-        navigate(`/owner/compras/${compra.id}`);
+        navigate(buildCompraDetalleUrl(base, compra.id));
         return;
       }
-      navigate("/owner/compras");
+      navigate(`${base}/compras`);
     } catch (error) {
       if (error instanceof Error) {
         toast.error(error.message || "No se pudo registrar la compra");
@@ -351,30 +318,68 @@ export default function NuevaCompra() {
   };
 
   return (
-    <section className="-m-4 sm:-m-6 lg:-m-8 bg-slate-50 min-h-screen p-4 sm:p-6 lg:p-8">
-      <div className="mx-auto max-w-[1400px] rounded-3xl border border-slate-200 bg-white p-4 sm:p-6 lg:p-8 shadow-sm">
+    <section className="-mx-4 -mb-4 min-h-screen bg-slate-50 px-4 pb-4 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-6 lg:-mx-8 lg:-mb-8 lg:px-8 lg:pb-8">
+      <div className="mx-auto max-w-[1400px] rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6 lg:p-8">
         <div className="mb-6">
-          <LinkVolver to="/owner/compras" label="Volver a compras" />
+          <LinkVolver to={`${base}/compras`} label="Volver a compras" />
         </div>
 
-        <div className="mb-6">
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight">Nueva compra</h1>
-          <p className="text-slate-500 font-medium">
-            La compra se registrará confirmada e impactará inventario de inmediato.
-          </p>
-        </div>
+        <PageIntro
+          title="Nueva compra"
+          subtitle="La compra se registrará confirmada e impactará inventario de inmediato."
+          className="mb-6"
+        />
 
         <form onSubmit={submit} className="space-y-7">
           <div className="rounded-2xl border border-slate-200 bg-white">
-            <div className="px-4 py-3 border-b border-slate-100 bg-slate-50 rounded-t-2xl">
-              <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-700">
-                Cabecera
-              </h2>
+            <div className="rounded-t-2xl border-b border-slate-100 bg-slate-50 px-4 py-4">
+              <h2 className="text-lg font-bold text-slate-900">Información de compra</h2>
+              <p className="text-sm text-slate-500">
+                Selecciona el proveedor y completa los datos base de la factura.
+              </p>
             </div>
 
-            <div className="p-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-2">
+              <div className="lg:col-span-2">
+                <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-700">
+                  Proveedor <span className="text-rose-500">*</span>
+                </label>
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+                  <div className="flex min-h-[46px] flex-1 items-center gap-3 rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900">
+                    <Truck className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span className="min-w-0 truncate">
+                      {proveedorSeleccionado?.nombre ||
+                        "Aún no has seleccionado un proveedor para esta compra."}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 lg:shrink-0">
+                    <Boton
+                      type="button"
+                      variante="fantasma"
+                      onClick={() => setModalProveedorAbierto(true)}
+                    >
+                      <Search className="mr-2 h-4 w-4" />
+                      Buscar proveedor
+                    </Boton>
+                    <Boton
+                      type="button"
+                      variante="outlinePeligro"
+                      disabled={!proveedorSeleccionado}
+                      onClick={() => {
+                        setProveedorSeleccionado(null);
+                        setForm((prev) => ({ ...prev, proveedor_id: "" }));
+                      }}
+                    >
+                      <XCircle className="mr-2 h-4 w-4" />
+                      Quitar proveedor
+                    </Boton>
+                  </div>
+                </div>
+              </div>
+
               <Input
-                label="Numero de factura *"
+                label="Número de factura *"
                 value={form.numero_factura}
                 onChange={updateForm("numero_factura")}
                 placeholder="Ej: FAC-00124"
@@ -389,52 +394,9 @@ export default function NuevaCompra() {
                 required
               />
 
-              <div className="lg:col-span-2 grid grid-cols-1 lg:grid-cols-[1fr_auto] gap-3">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  <Input
-                    label="Buscar proveedor"
-                    value={busquedaProveedor}
-                    onChange={(e) => setBusquedaProveedor(e.target.value)}
-                    placeholder="Nombre, RUC o correo"
-                  />
-                  <div className="w-full">
-                    <label className="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wide">
-                      Proveedor *
-                    </label>
-                    <select
-                      value={form.proveedor_id}
-                      onChange={(e) => setForm((prev) => ({ ...prev, proveedor_id: e.target.value }))}
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 focus:ring-emerald-500/20"
-                      required
-                    >
-                      <option value="">
-                        {cargandoProveedores ? "Cargando..." : "Selecciona proveedor"}
-                      </option>
-                      {proveedores.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.nombre}
-                          {p.ruc ? ` (${p.ruc})` : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-                <div className="self-end">
-                  <Boton
-                    type="button"
-                    variante="outline"
-                    onClick={() => setModalProveedorAbierto(true)}
-                    icono={UserPlus}
-                    className="w-full lg:w-auto"
-                  >
-                    Nuevo proveedor
-                  </Boton>
-                </div>
-              </div>
-
               <div className="lg:col-span-2">
                 <Input
-                  label="Observacion"
+                  label="Observación"
                   value={form.observacion}
                   onChange={updateForm("observacion")}
                   placeholder="Opcional"
@@ -444,159 +406,151 @@ export default function NuevaCompra() {
           </div>
 
           <div className="rounded-2xl border border-slate-200 bg-white">
-            <div className="px-4 py-3 border-b border-slate-100 bg-slate-50 rounded-t-2xl flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-700">
-                Detalle de compra
-              </h2>
-              <div className="flex flex-wrap items-center gap-2">
-                <Boton
-                  type="button"
-                  variante="outline"
-                  onClick={() => abrirModalItem(detalles.length - 1)}
-                  icono={Box}
-                >
-                  Crear item inventario
-                </Boton>
-                <Boton type="button" variante="neutro" onClick={addRow} icono={Plus}>
-                  Agregar fila
-                </Boton>
+            <div className="flex flex-col gap-3 rounded-t-2xl border-b border-slate-100 bg-slate-50 px-4 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">Detalle de compra</h2>
+                <p className="text-sm text-slate-500">
+                  Agrega los items de inventario que entrarán con esta factura.
+                </p>
               </div>
+              <Boton type="button" variante="primario" onClick={abrirNuevoItem} icono={Plus}>
+                Agregar item
+              </Boton>
             </div>
 
-            <div className="p-4 overflow-x-auto">
+            <div className="overflow-x-auto p-4">
               <table className="w-full min-w-[980px] text-sm text-slate-700">
                 <thead>
                   <tr className="border-b border-slate-100 text-xs uppercase tracking-wider text-slate-500">
-                    <th className="text-left py-2 pr-2">Item</th>
-                    <th className="text-left py-2 px-2">Categoria</th>
-                    <th className="text-left py-2 px-2">Unidad</th>
-                    <th className="text-right py-2 px-2">Cantidad</th>
-                    <th className="text-right py-2 px-2">Costo unitario</th>
-                    <th className="text-right py-2 px-2">Subtotal</th>
-                    <th className="text-right py-2 pl-2">Acciones</th>
+                    <th className="py-2 pr-2 text-left">Item</th>
+                    <th className="px-2 py-2 text-left">Categoría</th>
+                    <th className="px-2 py-2 text-left">Unidad</th>
+                    <th className="px-2 py-2 text-right">Cantidad</th>
+                    <th className="px-2 py-2 text-right">Precio unitario</th>
+                    <th className="px-2 py-2 text-right">Subtotal</th>
+                    <th className="py-2 pl-2 text-right">Acción</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {detalles.map((row, idx) => {
-                    const item = itemsById.get(String(row.inventario_item_id)) || null;
-                    const repeated = row.inventario_item_id && duplicados.has(String(row.inventario_item_id));
-                    const selectedByOthers = new Set(
-                      detalles
-                        .filter((_, i) => i !== idx)
-                        .map((r) => String(r.inventario_item_id))
-                        .filter(Boolean)
-                    );
-                    const options = itemsCatalogo.filter(
-                      (it) =>
-                        !selectedByOthers.has(String(it.id)) ||
-                        String(row.inventario_item_id) === String(it.id)
-                    );
+                  {detalles.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-14 text-center text-slate-500">
+                        Aún no has agregado items a esta compra.
+                      </td>
+                    </tr>
+                  ) : (
+                    detalles.map((row, idx) => {
+                    const repeated =
+                      row.inventario_item_id &&
+                      duplicados.has(String(row.inventario_item_id));
 
                     return (
                       <tr key={row.key} className="border-b border-slate-100 last:border-b-0">
-                        <td className="py-2 pr-2 align-top">
-                          <div className="flex items-start gap-2">
-                            <div className="w-full">
-                              <input
-                                list={`items-datalist-${row.key}`}
-                                className={`w-full rounded-xl border bg-white px-3 py-2.5 text-sm outline-none focus:ring-2 ${
-                                  repeated
-                                    ? "border-rose-300 focus:ring-rose-200"
-                                    : "border-slate-300 focus:ring-emerald-200"
-                                }`}
-                                placeholder={cargandoItems ? "Cargando items..." : "Busca y selecciona item"}
-                                value={row.itemNombre}
-                                onChange={(e) => onItemInputChange(idx, e.target.value)}
-                              />
-                              <datalist id={`items-datalist-${row.key}`}>
-                                {options.map((it) => (
-                                  <option key={it.id} value={it.nombre}>
-                                    {it.categoria} - {it.unidad}
-                                  </option>
-                                ))}
-                              </datalist>
-                              {repeated && (
-                                <p className="mt-1 text-xs text-rose-600 font-medium">
-                                  Item repetido. Debe ser único dentro de la compra.
-                                </p>
-                              )}
-                            </div>
-                            <Boton
-                              type="button"
-                              variante="fantasma"
-                              className="!px-2 !py-2"
-                              onClick={() => abrirModalItem(idx)}
-                              title="Crear item"
-                            >
-                              <Plus size={14} />
-                            </Boton>
-                          </div>
+                        <td className="py-3 pr-2 align-middle">
+                          <button
+                            type="button"
+                            onClick={() => abrirModalItem(idx)}
+                            className={`flex w-full items-center justify-between rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                              repeated
+                                ? "border-rose-300 bg-rose-50 hover:bg-rose-100/60"
+                                : "border-slate-200 bg-white hover:bg-slate-50"
+                            }`}
+                          >
+                            <span className="min-w-0 truncate font-medium text-slate-900">
+                              {row.itemNombre || "Seleccionar item"}
+                            </span>
+                            <Search className="ml-3 h-4 w-4 shrink-0 text-slate-400" />
+                          </button>
+                          {repeated ? (
+                            <p className="mt-1 text-xs font-medium text-rose-600">
+                              Item repetido.
+                            </p>
+                          ) : null}
                         </td>
 
-                        <td className="py-2 px-2 align-top">{item?.categoria || "—"}</td>
-                        <td className="py-2 px-2 align-top">{item?.unidad || "—"}</td>
+                        <td className="px-2 py-3 align-middle">{row.categoria || "—"}</td>
+                        <td className="px-2 py-3 align-middle">{row.unidad || "—"}</td>
 
-                        <td className="py-2 px-2 align-top">
+                        <td className="px-2 py-3 align-middle">
                           <input
                             type="number"
                             min="0"
-                            step="0.001"
+                            step={esUnidadEntera(row.unidad) ? "1" : "0.001"}
                             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-right text-sm outline-none focus:ring-2 focus:ring-emerald-200"
                             value={row.cantidad}
-                            onChange={(e) => updateRow(idx, { cantidad: e.target.value })}
+                            onChange={(e) =>
+                              updateRow(idx, {
+                                cantidad: sanitizarCantidadInput(e.target.value, row.unidad),
+                              })
+                            }
                           />
                         </td>
 
-                        <td className="py-2 px-2 align-top">
+                        <td className="px-2 py-3 align-middle">
                           <input
                             type="number"
                             min="0"
-                            step="0.0001"
+                            step="0.01"
                             className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-right text-sm outline-none focus:ring-2 focus:ring-emerald-200"
                             value={row.costo_unitario}
-                            onChange={(e) => updateRow(idx, { costo_unitario: e.target.value })}
+                            onChange={(e) =>
+                              updateRow(idx, {
+                                costo_unitario: sanitizarCostoInput(e.target.value),
+                              })
+                            }
                           />
                         </td>
 
-                        <td className="py-2 px-2 align-top text-right font-mono font-bold text-slate-900">
+                        <td className="px-2 py-3 align-middle text-right font-mono font-bold text-slate-900">
                           {money(getRowSubtotal(row))}
                         </td>
 
-                        <td className="py-2 pl-2 align-top text-right">
-                          <Boton
-                            type="button"
-                            variante="fantasma"
-                            className="!px-2.5 !py-2 border-rose-200 text-rose-700 hover:!bg-rose-50"
-                            onClick={() => removeRow(idx)}
-                            disabled={detalles.length <= 1}
-                            title="Eliminar fila"
-                          >
-                            <Trash2 size={14} />
-                          </Boton>
+                        <td className="py-3 pl-2 align-middle text-right">
+                          <div className="flex justify-end gap-2">
+                            <Boton
+                              type="button"
+                              variante="fantasma"
+                              className="!px-2.5 !py-2"
+                              onClick={() => abrirModalItem(idx)}
+                              title="Cambiar item"
+                            >
+                              <Search size={14} />
+                            </Boton>
+                            <Boton
+                              type="button"
+                              variante="fantasma"
+                              className="border-rose-200 !px-2.5 !py-2 text-rose-700 hover:!bg-rose-50"
+                              onClick={() => removeRow(idx)}
+                              title="Eliminar fila"
+                            >
+                              <Trash2 size={14} />
+                            </Boton>
+                          </div>
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
-            <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 min-w-[280px]">
-              <div className="flex items-center justify-between text-sm text-slate-600">
-                <span>Subtotal</span>
-                <span className="font-mono">{money(subtotalGeneral)}</span>
-              </div>
-              <div className="mt-2 flex items-center justify-between text-base font-black text-slate-900">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end">
+            <div className="min-w-[280px] rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <div className="flex items-center justify-between text-sm font-semibold text-slate-900">
                 <span>Total</span>
                 <span className="font-mono">{money(totalGeneral)}</span>
               </div>
             </div>
           </div>
 
-          <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3">
-            <Boton type="button" variante="fantasma" onClick={() => navigate("/owner/compras")}>
+          <div className="flex flex-col gap-3 border-t border-slate-100 pt-2 sm:flex-row sm:items-center sm:justify-end">
+            <Boton
+              type="button"
+              variante="fantasma"
+              onClick={() => navigate(`${base}/compras`)}
+            >
               Cancelar
             </Boton>
             <Boton tipo="submit" variante="primario" cargando={guardando}>
@@ -607,18 +561,30 @@ export default function NuevaCompra() {
         </form>
       </div>
 
-      <VentanaModal abierto={modalProveedorAbierto} cerrar={() => setModalProveedorAbierto(false)} titulo={null}>
-        <FormularioProveedorRapido
-          alCancelar={() => setModalProveedorAbierto(false)}
-          alCreado={handleProveedorCreado}
+      <VentanaModal
+        abierto={modalProveedorAbierto}
+        cerrar={() => setModalProveedorAbierto(false)}
+        maxWidthClass="sm:max-w-[min(1040px,calc(100vw-1rem))]"
+      >
+        <SelectorProveedorCompraModal
+          abierto={modalProveedorAbierto}
+          onCancelar={() => setModalProveedorAbierto(false)}
+          onSeleccionar={onProveedorSeleccionado}
         />
       </VentanaModal>
 
-      <VentanaModal abierto={modalItemAbierto} cerrar={() => setModalItemAbierto(false)} titulo={null}>
-        <FormularioItemRapidoCompra
+      <VentanaModal
+        abierto={modalItemAbierto}
+        cerrar={cerrarModalItem}
+        maxWidthClass="sm:max-w-[min(1120px,calc(100vw-1rem))]"
+      >
+        <SelectorItemCompraModal
+          abierto={modalItemAbierto}
           unidades={unidades}
-          alCancelar={() => setModalItemAbierto(false)}
-          alCreado={handleItemCreado}
+          selectedIds={detalles.map((row) => row.inventario_item_id)}
+          currentItemId={filaItemModal !== null ? detalles[filaItemModal]?.inventario_item_id : ""}
+          onCancelar={cerrarModalItem}
+          onSeleccionar={onItemSeleccionado}
         />
       </VentanaModal>
     </section>

@@ -11,7 +11,7 @@ exports.crearCompra = async (req, res, next) => {
 
 exports.listarCompras = async (req, res, next) => {
   try {
-    const data = await service.listarCompras(req.query || {});
+    const data = await service.listarCompras(req.user, req.query || {});
     res.json(data);
   } catch (error) {
     next(error);
@@ -20,7 +20,16 @@ exports.listarCompras = async (req, res, next) => {
 
 exports.obtenerCompra = async (req, res, next) => {
   try {
-    const data = await service.obtenerCompra(req.params.id);
+    const data = await service.obtenerCompraPorId(req.user, req.params.id);
+    res.json(data);
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.anularCompra = async (req, res, next) => {
+  try {
+    const data = await service.anularCompra(req.user, req.params.id, req.body || {});
     res.json(data);
   } catch (error) {
     next(error);

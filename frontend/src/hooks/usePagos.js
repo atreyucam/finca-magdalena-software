@@ -200,11 +200,11 @@ export default function usePagos() {
   }, [nomina?.id, semanaIso, cargarNomina, cargarBorradores, pendientesCount, guardarBorradorBulk]);
 
   const eliminar = useCallback(async (id) => {
-    if (!confirm("¿Eliminar este borrador? Se perderán los cálculos.")) return;
+    if (!confirm("¿Cancelar esta nómina borrador? Se perderán los cálculos y datos registrados.")) return;
     setProcesando(true);
     try {
       await eliminarSemana(id);
-      toast.success("Borrador eliminado");
+      toast.success("Nómina borrador cancelada");
       if (nomina?.id === id) setNomina(null);
       await cargarBorradores();
       limpiarTodoPendiente();

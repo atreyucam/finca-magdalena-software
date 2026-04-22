@@ -17,3 +17,39 @@ exports.listarProveedores = async (req, res, next) => {
     next(error);
   }
 };
+
+exports.obtenerProveedor = async (req, res, next) => {
+  try {
+    const data = await service.obtenerProveedor(req.params.id);
+    res.json(data);
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.editarProveedor = async (req, res, next) => {
+  try {
+    const data = await service.editarProveedor(req.params.id, req.body || {});
+    res.json(data);
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.desactivarProveedor = async (req, res, next) => {
+  try {
+    const data = await service.desactivarProveedor(req.params.id);
+    res.json(data);
+  } catch (error) {
+    next(error);
+  }
+};
+
+exports.eliminarProveedor = async (req, res, next) => {
+  try {
+    const data = await service.eliminarProveedor(req.params.id);
+    res.json(data);
+  } catch (error) {
+    next(error);
+  }
+};

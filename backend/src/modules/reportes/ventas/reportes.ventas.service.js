@@ -33,6 +33,18 @@ function paginateRows(rows, pageRaw, pageSizeRaw) {
   };
 }
 
+function isPendingLiquidation(state) {
+  return ["PENDIENTE", "BORRADOR", "ENTREGADA"].includes(String(state || ""));
+}
+
+function isLiquidatedPendingInvoice(state) {
+  return ["LIQUIDADA", "CON_AJUSTES"].includes(String(state || ""));
+}
+
+function isCompletedSale(state) {
+  return ["PAGADA", "FACTURADA", "CERRADA"].includes(String(state || ""));
+}
+
 exports.reporteComercialVentas = async (_currentUser, query = {}) => {
   const globalFilters = await resolveGlobalFilters(query);
   const where = {
@@ -46,30 +58,139 @@ exports.reporteComercialVentas = async (_currentUser, query = {}) => {
       {
         model: models.Lote,
         as: "lote",
-        required: true,
+        required: false,
         attributes: ["id", "nombre", "finca_id"],
-        where: { finca_id: { [Op.in]: globalFilters.fincaIds } },
         include: [{ model: models.Finca, as: "finca", attributes: ["id", "nombre"] }],
       },
+      {
+        model: models.VentaOrigen,
+        as: "origenes",
+        required: false,
+        attributes: ["id", "lote_id", "tipo_origen", "gavetas_entregadas"],
+        include: [
+          {
+            model: models.Lote,
+            as: "lote",
+            attributes: ["id", "nombre", "finca_id"],
+            include: [{ model: models.Finca, as: "finca", attributes: ["id", "nombre"] }],
+          },
+        ],
+      },
       { model: models.VentaDetalle, as: "detalles", attributes: ["id", "clase", "peso_kg", "precio_unitario", "subtotal"] },
+      {
+        model: models.EntregaVenta,
+        as: "entrega",
+        required: false,
+        include: [
+          {
+            model: models.EntregaDetalle,
+            as: "detalles",
+            required: false,
+            attributes: ["id", "lote_id", "cantidad_gavetas"],
+            include: [
+              {
+                model: models.Lote,
+                as: "lote",
+                attributes: ["id", "nombre", "finca_id"],
+                include: [{ model: models.Finca, as: "finca", attributes: ["id", "nombre"] }],
+              },
+            ],
+          },
+        ],
+      },
+      {
+        model: models.LiquidacionCliente,
+        as: "liquidacion",
+        required: false,
+        include: [
+          {
+            model: models.LiquidacionDetalle,
+            as: "detalles",
+            required: false,
+            attributes: ["id", "clasificacion", "kilos", "precio_unitario", "total"],
+          },
+        ],
+      },
+      {
+        model: models.FacturaVenta,
+        as: "factura",
+        required: false,
+        attributes: ["id", "total", "forma_pago", "fecha"],
+      },
     ],
     order: [["fecha_entrega", "DESC"], ["id", "DESC"]],
   });
 
   const rows = ventas.map((venta) => {
     const raw = venta.toJSON();
-    const detailRows = Array.isArray(raw.detalles) ? raw.detalles : [];
-    const kgTotal = sum(detailRows.map((detail) => detail.peso_kg));
+    const detailRows = Array.isArray(raw.detalles)
+      ? raw.detalles
+      : Array.isArray(raw.liquidacion?.detalles)
+        ? raw.liquidacion.detalles
+        : [];
+    const kgTotal = sum(detailRows.map((detail) => detail.peso_kg || detail.kilos));
+    const origenes = Array.isArray(raw.origenes) && raw.origenes.length > 0
+      ? raw.origenes
+          .map((origen) => ({
+            id: Number(origen.id),
+            lote_id: Number(origen.lote_id),
+            tipo_origen: origen.tipo_origen,
+            gavetas_entregadas: Number(origen.gavetas_entregadas || 0),
+            lote: origen.lote
+              ? {
+                  id: Number(origen.lote.id),
+                  nombre: origen.lote.nombre,
+                  finca_id: Number(origen.lote.finca_id),
+                  finca_nombre: origen.lote.finca?.nombre || null,
+                }
+              : null,
+          }))
+          .filter((origen) => globalFilters.fincaIds.includes(origen.lote?.finca_id))
+      : raw.entrega?.detalles?.length
+        ? raw.entrega.detalles
+            .map((detalle, idx) => ({
+              id: Number(detalle.id || idx + 1),
+              lote_id: Number(detalle.lote_id),
+              tipo_origen: raw.tipo_venta || raw.tipo,
+              gavetas_entregadas: Number(detalle.cantidad_gavetas || 0),
+              lote: detalle.lote
+                ? {
+                    id: Number(detalle.lote.id),
+                    nombre: detalle.lote.nombre,
+                    finca_id: Number(detalle.lote.finca?.id || 0),
+                    finca_nombre: detalle.lote.finca?.nombre || null,
+                  }
+                : null,
+            }))
+            .filter((origen) => globalFilters.fincaIds.includes(origen.lote?.finca_id))
+      : raw.lote && globalFilters.fincaIds.includes(Number(raw.lote.finca_id))
+        ? [
+            {
+              id: 0,
+              lote_id: Number(raw.lote.id),
+              tipo_origen: raw.tipo_venta,
+              gavetas_entregadas: Number(raw.gavetas_entregadas || 0),
+              lote: {
+                id: Number(raw.lote.id),
+                nombre: raw.lote.nombre,
+                finca_id: Number(raw.lote.finca_id),
+                finca_nombre: raw.lote.finca?.nombre || null,
+              },
+            },
+          ]
+        : [];
+
+    if (origenes.length === 0) return null;
 
     return {
       id: Number(raw.id),
       numero_factura: raw.numero_factura,
       numero_recibo: raw.numero_recibo || null,
       fecha_entrega: raw.fecha_entrega,
-      fecha_liquidacion: raw.fecha_liquidacion || null,
-      fecha_pago: raw.fecha_pago || null,
+      fecha_liquidacion: raw.fecha_liquidacion || raw.liquidacion?.fecha || null,
+      fecha_pago: raw.fecha_pago || raw.fecha_facturacion || raw.factura?.fecha || null,
       estado: raw.estado,
-      tipo_venta: raw.tipo_venta,
+      tipo_venta: raw.tipo_venta || raw.tipo,
       cliente: raw.cliente
         ? {
             id: Number(raw.cliente.id),
@@ -88,19 +209,20 @@ exports.reporteComercialVentas = async (_currentUser, query = {}) => {
       gavetas_entregadas: Number(raw.gavetas_entregadas || 0),
       gavetas_devueltas: Number(raw.gavetas_devueltas || 0),
       gavetas_utiles: Number(raw.gavetas_utiles || 0),
-      subtotal: toMoney(raw.subtotal),
-      total: toMoney(raw.total),
-      forma_pago: raw.forma_pago || null,
+      subtotal: toMoney(raw.subtotal || raw.liquidacion?.total || 0),
+      total: toMoney(raw.total || raw.factura?.total || raw.liquidacion?.total || 0),
+      forma_pago: raw.forma_pago || raw.factura?.forma_pago || null,
       kg_total: Number(kgTotal.toFixed(3)),
+      origenes,
       detalles: detailRows.map((detail) => ({
         id: Number(detail.id),
-        clase: detail.clase,
-        peso_kg: Number(detail.peso_kg || 0),
+        clase: detail.clase || detail.clasificacion,
+        peso_kg: Number(detail.peso_kg || detail.kilos || 0),
         precio_unitario: Number(detail.precio_unitario || 0),
-        subtotal: toMoney(detail.subtotal),
+        subtotal: toMoney(detail.subtotal || detail.total || 0),
       })),
     };
-  });
+  }).filter(Boolean);
 
   const byEstado = new Map();
   const byTipo = new Map();
@@ -117,19 +239,6 @@ exports.reporteComercialVentas = async (_currentUser, query = {}) => {
     byEstado.set(row.estado, (byEstado.get(row.estado) || 0) + 1);
     byTipo.set(row.tipo_venta, (byTipo.get(row.tipo_venta) || 0) + 1);
 
-    const fincaKey = String(row.lote?.finca_id || "0");
-    const fincaRow = byFinca.get(fincaKey) || {
-      finca_id: row.lote?.finca_id || null,
-      finca: row.lote?.finca_nombre || "Sin finca",
-      total_ventas: 0,
-      monto_total: 0,
-      kg_total: 0,
-    };
-    fincaRow.total_ventas += 1;
-    fincaRow.monto_total += row.total;
-    fincaRow.kg_total += row.kg_total;
-    byFinca.set(fincaKey, fincaRow);
-
     const clienteKey = String(row.cliente?.id || "0");
     const clienteRow = byCliente.get(clienteKey) || {
       cliente_id: row.cliente?.id || null,
@@ -143,19 +252,43 @@ exports.reporteComercialVentas = async (_currentUser, query = {}) => {
     clienteRow.kg_total += row.kg_total;
     byCliente.set(clienteKey, clienteRow);
 
-    const loteKey = String(row.lote?.id || "0");
-    const loteRow = byLote.get(loteKey) || {
-      lote_id: row.lote?.id || null,
-      lote: row.lote?.nombre || "Sin lote",
-      finca: row.lote?.finca_nombre || null,
-      ventas: 0,
-      monto_total: 0,
-      kg_total: 0,
-    };
-    loteRow.ventas += 1;
-    loteRow.monto_total += row.total;
-    loteRow.kg_total += row.kg_total;
-    byLote.set(loteKey, loteRow);
+    const totalOrigenGavetas = sum(row.origenes.map((origen) => origen.gavetas_entregadas)) || row.gavetas_entregadas || 1;
+    for (const origen of row.origenes) {
+      const share = Number(origen.gavetas_entregadas || 0) / Number(totalOrigenGavetas || 1);
+      const montoProrrateado = row.total * share;
+      const kgProrrateado = row.kg_total * share;
+
+      const fincaKey = String(origen.lote?.finca_id || "0");
+      const fincaRow = byFinca.get(fincaKey) || {
+        finca_id: origen.lote?.finca_id || null,
+        finca: origen.lote?.finca_nombre || "Sin finca",
+        total_ventas: 0,
+        monto_total: 0,
+        kg_total: 0,
+        _ventaIds: new Set(),
+      };
+      fincaRow._ventaIds.add(row.id);
+      fincaRow.total_ventas = fincaRow._ventaIds.size;
+      fincaRow.monto_total += montoProrrateado;
+      fincaRow.kg_total += kgProrrateado;
+      byFinca.set(fincaKey, fincaRow);
+
+      const loteKey = String(origen.lote?.id || "0");
+      const loteRow = byLote.get(loteKey) || {
+        lote_id: origen.lote?.id || null,
+        lote: origen.lote?.nombre || "Sin lote",
+        finca: origen.lote?.finca_nombre || null,
+        ventas: 0,
+        monto_total: 0,
+        kg_total: 0,
+        _ventaIds: new Set(),
+      };
+      loteRow._ventaIds.add(row.id);
+      loteRow.ventas = loteRow._ventaIds.size;
+      loteRow.monto_total += montoProrrateado;
+      loteRow.kg_total += kgProrrateado;
+      byLote.set(loteKey, loteRow);
+    }
 
     const timelineRow = timeline.get(row.fecha_entrega) || {
       fecha: row.fecha_entrega,
@@ -187,9 +320,9 @@ exports.reporteComercialVentas = async (_currentUser, query = {}) => {
     kpis: {
       ventas_periodo: rows.length,
       total_vendido: toMoney(totalVendido),
-      ventas_pendientes_liquidar: rows.filter((row) => row.estado === "PENDIENTE").length,
-      ventas_liquidadas_pendientes_pago: rows.filter((row) => row.estado === "LIQUIDADA").length,
-      ventas_pagadas: rows.filter((row) => row.estado === "PAGADA").length,
+      ventas_pendientes_liquidar: rows.filter((row) => isPendingLiquidation(row.estado)).length,
+      ventas_liquidadas_pendientes_pago: rows.filter((row) => isLiquidatedPendingInvoice(row.estado)).length,
+      ventas_pagadas: rows.filter((row) => isCompletedSale(row.estado)).length,
       ticket_promedio: toMoney(rowsWithAmount.length ? totalVendido / rowsWithAmount.length : 0),
       clientes_unicos: new Set(rows.map((row) => row.cliente?.id).filter(Boolean)).size,
     },

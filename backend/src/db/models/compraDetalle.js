@@ -19,6 +19,7 @@ module.exports = (sequelize) => {
       indexes: [
         { fields: ["compra_id"] },
         { fields: ["inventario_item_id"] },
+        // Regla de negocio adoptada en Compras V2: un item no puede repetirse en varias lineas de la misma compra.
         { unique: true, fields: ["compra_id", "inventario_item_id"] },
       ],
     }

@@ -1,4 +1,3 @@
-// backend/src/db/models/nominaDetalle.js
 const { DataTypes } = require("sequelize");
 
 module.exports = (sequelize) => {
@@ -6,46 +5,74 @@ module.exports = (sequelize) => {
     "NominaDetalle",
     {
       id: { type: DataTypes.BIGINT, primaryKey: true, autoIncrement: true },
-
       nomina_id: { type: DataTypes.BIGINT, allowNull: false },
       trabajador_id: { type: DataTypes.BIGINT, allowNull: false },
-
-      // KPI para tabla/modal
-      tareas_completadas: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
-      dias_laborados: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
-      dias: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] }, // ["Lun","Mié",...]
-
-      // Nómina
-      monto_base: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: "0.00" },
-      ajustes: { type: DataTypes.JSONB, allowNull: false, defaultValue: [] }, // [{tipo,monto,motivo}]
-      monto_total: { type: DataTypes.DECIMAL(12, 2), allowNull: false, defaultValue: "0.00" },
-      observaciones: { type: DataTypes.TEXT },
-
-      // Gestión
-      excluido: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
-
-      // Método de pago (editable en Tab 1)
-      metodo_pago: {
-        type: DataTypes.ENUM("Efectivo", "Transferencia", "Cheque", "Otro"),
+      total_actividades: { type: DataTypes.INTEGER, allowNull: false },
+      resumen_actividades: {
+        type: DataTypes.JSONB,
         allowNull: false,
-        defaultValue: "Efectivo",
+        defaultValue: {},
       },
-      metodo_pago_otro: { type: DataTypes.STRING(80), allowNull: true },
-
-      // Comprobante (por trabajador y por semana)
-      comprobante: { type: DataTypes.STRING(80), allowNull: true },
-
-      // PDF (si lo mantienes)
-      recibo_pdf_path: { type: DataTypes.TEXT },
-
-      moneda: { type: DataTypes.STRING(3), allowNull: false, defaultValue: "USD" },
+      monto_definido: { type: DataTypes.DECIMAL(14, 2), allowNull: true },
+      bonificaciones: {
+        type: DataTypes.DECIMAL(14, 2),
+        allowNull: false,
+        defaultValue: "0.00",
+      },
+      descuentos: {
+        type: DataTypes.DECIMAL(14, 2),
+        allowNull: false,
+        defaultValue: "0.00",
+      },
+      motivo_descuento: { type: DataTypes.TEXT, allowNull: true },
+      total_neto: {
+        type: DataTypes.DECIMAL(14, 2),
+        allowNull: false,
+        defaultValue: "0.00",
+      },
+      estado: {
+        type: DataTypes.ENUM("PENDIENTE", "APROBADO", "PAGADO"),
+        allowNull: false,
+        defaultValue: "PENDIENTE",
+      },
     },
     {
       tableName: "nomina_detalles",
       timestamps: true,
       createdAt: "created_at",
       updatedAt: "updated_at",
-      indexes: [{ fields: ["nomina_id", "trabajador_id"] }],
+      indexes: [
+        { unique: true, fields: ["nomina_id", "trabajador_id"] },
+        { fields: ["trabajador_id"] },
+        { fields: ["estado"] },
+      ],
+      validate: {
+        evidenciaValida() {
+          const totalActividades = Number(this.total_actividades);
+          if (!Number.isInteger(totalActividades) || totalActividades < 1) {
+            throw new Error("total_actividades debe ser mayor o igual a 1");
+          }
+        },
+        montosValidos() {
+          const montoDefinido = this.monto_definido == null ? null : Number(this.monto_definido);
+          const bonificaciones = Number(this.bonificaciones);
+          const descuentos = Number(this.descuentos);
+          const totalNeto = Number(this.total_neto);
+
+          if (montoDefinido != null && (!Number.isFinite(montoDefinido) || montoDefinido < 0)) {
+            throw new Error("monto_definido debe ser mayor o igual a 0");
+          }
+          if (!Number.isFinite(bonificaciones) || bonificaciones < 0) {
+            throw new Error("bonificaciones debe ser mayor o igual a 0");
+          }
+          if (!Number.isFinite(descuentos) || descuentos < 0) {
+            throw new Error("descuentos debe ser mayor o igual a 0");
+          }
+          if (!Number.isFinite(totalNeto) || totalNeto < 0) {
+            throw new Error("total_neto debe ser mayor o igual a 0");
+          }
+        },
+      },
     }
   );
 

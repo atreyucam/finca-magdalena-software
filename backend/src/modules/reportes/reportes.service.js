@@ -810,6 +810,9 @@ const toBool = (v, def = false) => {
 };
 
 const sumAjustes = (ajustes) => {
+  if (ajustes && typeof ajustes === "object" && !Array.isArray(ajustes)) {
+    return Number(ajustes.bonificaciones || 0) - Number(ajustes.descuentos || 0);
+  }
   if (!Array.isArray(ajustes)) return 0;
   // ✅ asumimos descuentos vienen con monto negativo
   return ajustes.reduce((acc, a) => acc + Number(a?.monto || 0), 0);
@@ -829,7 +832,7 @@ function parseManoObraFilters(q) {
   const desde = q.desde ? String(q.desde) : null; // YYYY-MM-DD
   const hasta = q.hasta ? String(q.hasta) : null;
 
-  const estado = q.estado ? String(q.estado) : null; // Borrador|Aprobada
+  const estado = q.estado ? String(q.estado).trim().toUpperCase() : null;
   const trabajador_id = toInt(q.trabajador_id, null);
   const metodo_pago = q.metodo_pago ? String(q.metodo_pago) : null;
   const incluir_excluidos = toBool(q.incluir_excluidos, false);
@@ -848,8 +851,6 @@ function buildManoObraQuery(filters) {
   if (filters.estado) whereSemana.estado = filters.estado;
 
   if (filters.trabajador_id) whereDetalle.trabajador_id = filters.trabajador_id;
-  if (filters.metodo_pago) whereDetalle.metodo_pago = filters.metodo_pago;
-  if (!filters.incluir_excluidos) whereDetalle.excluido = false;
 
   return { whereSemana, whereDetalle };
 }
@@ -867,9 +868,20 @@ exports.reporteManoObraResumen = async (currentUser, query) => {
     include: [
       {
         model: models.NominaDetalle,
+        as: "detalles",
         required: true,
         where: whereDetalle,
-        attributes: ["id", "trabajador_id", "monto_base", "monto_total", "ajustes", "metodo_pago", "dias"],
+        attributes: [
+          "id",
+          "trabajador_id",
+          "monto_definido",
+          "bonificaciones",
+          "descuentos",
+          "motivo_descuento",
+          "total_neto",
+          "resumen_actividades",
+          "total_actividades",
+        ],
         include: [{ model: models.Usuario, as: "Trabajador", attributes: ["id", "nombres", "apellidos", "cedula"] }]
       }
     ],
@@ -901,15 +913,15 @@ exports.reporteManoObraResumen = async (currentUser, query) => {
     }
 
     // 👇 Sequelize normalmente expone array como NominaDetalles
-    const detalles = s.NominaDetalles || [];
+    const detalles = s.detalles || [];
 
     for (const d of detalles) {
       pagosRegistros.push(d.id);
       trabajadoresSet.add(d.trabajador_id);
 
-      const base = Number(d.monto_base || 0);
-      const total = Number(d.monto_total || 0);
-      const aj = sumAjustes(d.ajustes);
+      const base = Number(d.monto_definido || 0);
+      const total = Number(d.total_neto || 0);
+      const aj = Number(d.bonificaciones || 0) - Number(d.descuentos || 0);
 
       monto_base += base;
       monto_total += total;
@@ -924,7 +936,7 @@ exports.reporteManoObraResumen = async (currentUser, query) => {
       const x2 = totalPorSemana.get(semanaIso);
       x2.total += total;
 
-      const mp = d.metodo_pago || "Efectivo";
+      const mp = filters.metodo_pago || "SIN_PAGO";
       const mpAgg = metodoPagoAgg.get(mp) || { metodo: mp, count: 0, total: 0 };
       mpAgg.count += 1;
       mpAgg.total += total;
@@ -936,8 +948,9 @@ exports.reporteManoObraResumen = async (currentUser, query) => {
       tt.total += total;
       topTrab.set(d.trabajador_id, tt);
 
-      if (Array.isArray(d.dias)) {
-        for (const raw of d.dias) {
+      const dias = d.resumen_actividades?.dias_semana || [];
+      if (Array.isArray(dias)) {
+        for (const raw of dias) {
           const dia = normalizeDayLabel(raw);
           if (!dia) continue;
           diasSemanaAgg.set(dia, (diasSemanaAgg.get(dia) || 0) + 1);
@@ -1007,30 +1020,27 @@ exports.reporteManoObraDetallado = async (currentUser, query) => {
       "id",
       "nomina_id",
       "trabajador_id",
-      "tareas_completadas",
-      "dias_laborados",
-      "dias",
-      "monto_base",
-      "ajustes",
-      "monto_total",
-      "observaciones",
-      "excluido",
-      "metodo_pago",
-      "metodo_pago_otro",
-      "comprobante",
-      "moneda",
+      "total_actividades",
+      "resumen_actividades",
+      "monto_definido",
+      "bonificaciones",
+      "descuentos",
+      "motivo_descuento",
+      "total_neto",
+      "estado",
       "created_at"
     ],
     include: [
       {
         model: models.NominaSemana,
+        as: "nomina",
         required: true,
         where: whereSemana,
         attributes: ["id", "semana_iso", "fecha_inicio", "fecha_fin", "estado"]
       },
       { model: models.Usuario, as: "Trabajador", attributes: ["id", "cedula", "nombres", "apellidos"] }
     ],
-    order: [[models.NominaSemana, "fecha_inicio", "DESC"], ["monto_total", "DESC"]],
+    order: [[{ model: models.NominaSemana, as: "nomina" }, "fecha_inicio", "DESC"], ["total_neto", "DESC"]],
     limit,
     offset
   });
@@ -1038,32 +1048,40 @@ exports.reporteManoObraDetallado = async (currentUser, query) => {
   return {
     meta: { page, limit, total: count },
     rows: rows.map((d) => {
-      const aj = sumAjustes(d.ajustes);
+      const ajustes = [];
+      if (Number(d.bonificaciones || 0) > 0) {
+        ajustes.push({ tipo: "BONIFICACION", monto: Number(d.bonificaciones || 0) });
+      }
+      if (Number(d.descuentos || 0) > 0) {
+        ajustes.push({ tipo: "DESCUENTO", monto: Number(d.descuentos || 0) * -1, motivo: d.motivo_descuento || null });
+      }
+      const aj = sumAjustes(ajustes);
       return {
         detalle_id: d.id,
         trabajador: d.Trabajador
           ? { id: d.Trabajador.id, cedula: d.Trabajador.cedula, nombres: d.Trabajador.nombres, apellidos: d.Trabajador.apellidos }
           : null,
-        semana: d.NominaSemana
-          ? { id: d.NominaSemana.id, semana_iso: d.NominaSemana.semana_iso, fecha_inicio: d.NominaSemana.fecha_inicio, fecha_fin: d.NominaSemana.fecha_fin, estado: d.NominaSemana.estado }
+        semana: d.nomina
+          ? { id: d.nomina.id, semana_iso: d.nomina.semana_iso, fecha_inicio: d.nomina.fecha_inicio, fecha_fin: d.nomina.fecha_fin, estado: d.nomina.estado }
           : null,
 
-        tareas_completadas: d.tareas_completadas,
-        dias_laborados: d.dias_laborados,
-        dias: d.dias || [],
+        tareas_completadas: d.total_actividades,
+        dias_laborados: Number(d.resumen_actividades?.dias_laborados || 0),
+        dias: d.resumen_actividades?.dias_semana || [],
 
-        monto_base: Number(d.monto_base || 0),
-        ajustes: d.ajustes || [],
+        monto_base: Number(d.monto_definido || 0),
+        ajustes,
         ajustes_neto: Number(aj.toFixed(2)),
-        monto_total: Number(d.monto_total || 0),
+        monto_total: Number(d.total_neto || 0),
 
-        metodo_pago: d.metodo_pago,
-        metodo_pago_otro: d.metodo_pago_otro,
-        comprobante: d.comprobante,
+        metodo_pago: null,
+        metodo_pago_otro: null,
+        comprobante: null,
 
-        observaciones: d.observaciones,
-        excluido: d.excluido,
-        moneda: d.moneda
+        observaciones: null,
+        excluido: false,
+        moneda: "USD",
+        estado: d.estado,
       };
     })
   };

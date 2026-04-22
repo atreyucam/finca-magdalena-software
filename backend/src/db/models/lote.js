@@ -17,7 +17,12 @@ finca_id: {
     tableName: 'lotes',
     timestamps: true,
     createdAt: 'created_at',
-    updatedAt: 'updated_at'
+    updatedAt: 'updated_at',
+    indexes: [
+      { unique: true, fields: ['finca_id', 'nombre'], name: 'lotes_finca_nombre_uk' },
+      { fields: ['finca_id'] },
+      { fields: ['estado'] },
+    ],
   });
   return Lote;
 };

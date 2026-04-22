@@ -26,23 +26,55 @@ router.post(
   requireAuth,
   ventasWriteLimiter,
   requireRole("Propietario", "Tecnico"),
-  controller.crearEntrega
+  controller.crearVentaBorrador
 );
 
-router.patch(
-  "/:id/liquidacion",
+router.post(
+  "/:id/entregas",
+  requireAuth,
+  ventasWriteLimiter,
+  requireRole("Propietario", "Tecnico"),
+  controller.registrarEntregaVenta
+);
+
+router.post(
+  "/:id/liquidaciones",
   requireAuth,
   ventasWriteLimiter,
   requireRole("Propietario"),
-  controller.registrarLiquidacion
+  controller.registrarLiquidacionCliente
 );
 
-router.patch(
-  "/:id/pago",
+router.post(
+  "/:id/facturas",
   requireAuth,
   ventasWriteLimiter,
   requireRole("Propietario"),
-  controller.registrarPago
+  controller.registrarFacturaVenta
+);
+
+router.post(
+  "/:id/devoluciones",
+  requireAuth,
+  ventasWriteLimiter,
+  requireRole("Propietario", "Tecnico"),
+  controller.registrarDevolucionVenta
+);
+
+router.post(
+  "/:id/cierre",
+  requireAuth,
+  ventasWriteLimiter,
+  requireRole("Propietario"),
+  controller.cerrarVenta
+);
+
+router.post(
+  "/:id/anulacion",
+  requireAuth,
+  ventasWriteLimiter,
+  requireRole("Propietario"),
+  controller.anularVenta
 );
 
 module.exports = router;

@@ -31,6 +31,7 @@ const service = require("../../modules/inventario/inventario.service");
 describe("inventario.service dominio simplificado", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    models.InventarioMovimiento.create.mockImplementation(async (payload) => ({ id: 999, ...payload }));
     models.Unidad.findByPk
       .mockResolvedValueOnce({ id: 10, codigo: "kg" })
       .mockResolvedValueOnce({ id: 10, codigo: "kg" });

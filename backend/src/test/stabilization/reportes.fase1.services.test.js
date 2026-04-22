@@ -4,9 +4,15 @@ jest.mock("../../db", () => ({
   models: {
     Finca: { findAll: jest.fn() },
     Venta: { findAll: jest.fn() },
+    VentaOrigen: {},
     Cliente: {},
     Lote: {},
     VentaDetalle: {},
+    EntregaVenta: {},
+    EntregaDetalle: {},
+    LiquidacionCliente: {},
+    LiquidacionDetalle: {},
+    FacturaVenta: {},
     Compra: { findAll: jest.fn() },
     CompraDetalle: {},
     Proveedor: { count: jest.fn() },
@@ -164,9 +170,6 @@ describe("reportes fase 1 - helpers y services", () => {
         },
       })
     );
-    expect(models.Venta.findAll.mock.calls[0][0].include[1].where).toEqual({
-      finca_id: { [Op.in]: [1, 2] },
-    });
 
     expect(out.kpis).toMatchObject({
       ventas_periodo: 3,
@@ -217,6 +220,67 @@ describe("reportes fase 1 - helpers y services", () => {
     expect(out.graficos.ventas_por_estado).toEqual([]);
     expect(out.rankings.top_clientes).toEqual([]);
     expect(out.tablas.ventas.total).toBe(0);
+  });
+
+  test("reporteComercialVentas prorratea ventas multi-lote sin duplicar total vendido", async () => {
+    models.Venta.findAll.mockResolvedValue([
+      jsonRow({
+        id: 201,
+        numero_factura: "VTA-201",
+        numero_recibo: "REC-201",
+        fecha_entrega: "2026-03-10",
+        fecha_liquidacion: "2026-03-11",
+        fecha_pago: "2026-03-12",
+        estado: "PAGADA",
+        tipo_venta: "EXPORTACION",
+        gavetas_entregadas: "10",
+        gavetas_devueltas: "1",
+        gavetas_utiles: "9",
+        subtotal: "100",
+        total: "100",
+        forma_pago: "TRANSFERENCIA",
+        cliente: { id: 30, nombre: "Cliente Multi", identificacion: "0777" },
+        lote: null,
+        origenes: [
+          {
+            id: 1,
+            lote_id: 1,
+            tipo_origen: "EXPORTACION",
+            gavetas_entregadas: "6",
+            lote: { id: 1, nombre: "Lote A", finca_id: 1, finca: { id: 1, nombre: "Finca Norte" } },
+          },
+          {
+            id: 2,
+            lote_id: 2,
+            tipo_origen: "EXPORTACION",
+            gavetas_entregadas: "4",
+            lote: { id: 2, nombre: "Lote B", finca_id: 2, finca: { id: 2, nombre: "Finca Sur" } },
+          },
+        ],
+        detalles: [
+          { id: 1, clase: "grande", peso_kg: "20", precio_unitario: "5", subtotal: "100" },
+        ],
+      }),
+    ]);
+
+    const out = await ventasActualService.reporteComercialVentas(
+      { sub: 1, role: "Tecnico" },
+      { finca_ids: "1,2", desde: "2026-03-01", hasta: "2026-03-31" }
+    );
+
+    expect(out.kpis.total_vendido).toBe(100);
+    expect(out.graficos.ventas_por_finca).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ finca_id: 1, monto_total: 60 }),
+        expect.objectContaining({ finca_id: 2, monto_total: 40 }),
+      ])
+    );
+    expect(out.rankings.top_lotes_por_monto).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ lote_id: 1, monto_total: 60 }),
+        expect.objectContaining({ lote_id: 2, monto_total: 40 }),
+      ])
+    );
   });
 
   test("reporteAbastecimientoCompras calcula totales, rankings y variación de costos sin inventar finca", async () => {

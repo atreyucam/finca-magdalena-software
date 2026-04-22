@@ -31,10 +31,10 @@ import DetalleLote from "../pages/DetalleLote";
 import DetalleCosecha from "../pages/DetalleCosecha";
 import Compras from "../pages/Compras";
 import NuevaCompra from "../pages/NuevaCompra";
-import DetalleCompra from "../pages/DetalleCompra";
+import ProveedoresCompras from "../pages/ProveedoresCompras";
+import DetalleProveedor from "../pages/DetalleProveedor";
 import Ventas from "../pages/Ventas";
 import NuevaVenta from "../pages/NuevaVenta";
-import DetalleVenta from "../pages/DetalleVenta";
 import ClientesVentas from "../pages/ClientesVentas";
 import DetalleCliente from "../pages/DetalleCliente";
 
@@ -58,13 +58,13 @@ export default function AppRouter() {
               <Route path="tareas" element={<Tareas />} />
               <Route path="inventario" element={<Inventario />} />
               <Route path="compras" element={<Compras />} />
+              <Route path="compras/proveedores" element={<ProveedoresCompras />} />
+              <Route path="compras/proveedores/:id" element={<DetalleProveedor />} />
               <Route path="compras/nueva" element={<NuevaCompra />} />
-              <Route path="compras/:id" element={<DetalleCompra />} />
               <Route path="ventas" element={<Ventas />} />
               <Route path="ventas/clientes" element={<ClientesVentas />} />
               <Route path="ventas/clientes/:id" element={<DetalleCliente />} />
               <Route path="ventas/nueva" element={<NuevaVenta />} />
-              <Route path="ventas/:id" element={<DetalleVenta />} />
               <Route path="produccion" element={<Produccion />} />
               <Route path="produccion/lotes/:id" element={<DetalleLote />} />
               <Route path="produccion/cosechas/:id" element={<DetalleCosecha />} />
@@ -88,7 +88,6 @@ export default function AppRouter() {
               <Route path="ventas/clientes" element={<ClientesVentas />} />
               <Route path="ventas/clientes/:id" element={<DetalleCliente />} />
               <Route path="ventas/nueva" element={<NuevaVenta />} />
-              <Route path="ventas/:id" element={<DetalleVenta />} />
               <Route path="usuarios" element={<Usuarios />} />
               <Route path="usuarios/:id" element={<DetalleUsuario />} />
               <Route path="metricas" element={<Reportes />} />

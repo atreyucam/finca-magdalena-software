@@ -50,7 +50,7 @@ export default function MiPerfil() {
   const inicial = (usuario.nombres || "?").charAt(0).toUpperCase();
 
   return (
-    <section className="-m-4 sm:-m-6 lg:-m-8 bg-slate-50 min-h-screen p-4 sm:p-6 lg:p-8">
+    <section className="-mx-4 -mb-4 sm:-mx-6 sm:-mb-6 lg:-mx-8 lg:-mb-8 bg-slate-50 min-h-screen px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8">
       <div className="max-w-7xl mx-auto mb-4">
         {/* Botón volver (opcional). Puedes ocultarlo si no es necesario */}
         <button

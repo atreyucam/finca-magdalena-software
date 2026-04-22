@@ -13,6 +13,10 @@ const proveedoresWriteLimiter = rateLimitByUser({
 });
 
 router.get("/", requireAuth, requireRole("Propietario", "Tecnico"), controller.listarProveedores);
+router.get("/:id", requireAuth, requireRole("Propietario", "Tecnico"), controller.obtenerProveedor);
 router.post("/", requireAuth, proveedoresWriteLimiter, requireRole("Propietario"), controller.crearProveedor);
+router.patch("/:id", requireAuth, proveedoresWriteLimiter, requireRole("Propietario"), controller.editarProveedor);
+router.patch("/:id/desactivar", requireAuth, proveedoresWriteLimiter, requireRole("Propietario"), controller.desactivarProveedor);
+router.delete("/:id", requireAuth, proveedoresWriteLimiter, requireRole("Propietario"), controller.eliminarProveedor);
 
 module.exports = router;

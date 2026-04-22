@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { Plus, Search, UserRound, XCircle } from "lucide-react";
+import { Plus, Search, Trash2, UserRound, XCircle } from "lucide-react";
 import {
   crearEntregaVenta,
   listarLotes,
@@ -31,10 +31,9 @@ export default function NuevaVenta() {
   const [form, setForm] = useState({
     cliente_id: "",
     fecha_entrega: todayYmd(),
-    lote_id: "",
     tipo_venta: "EXPORTACION",
-    gavetas_entregadas: "",
     observacion: "",
+    origenes: [{ lote_id: "", gavetas_entregadas: "" }],
   });
 
   const [clienteSeleccionado, setClienteSeleccionado] = useState(null);
@@ -42,23 +41,30 @@ export default function NuevaVenta() {
   const [lotes, setLotes] = useState([]);
   const [cargandoLotes, setCargandoLotes] = useState(false);
 
-  const [disponibilidad, setDisponibilidad] = useState(null);
+  const [disponibilidades, setDisponibilidades] = useState({});
   const [cargandoDisponibilidad, setCargandoDisponibilidad] = useState(false);
 
   const [guardando, setGuardando] = useState(false);
   const [modalClienteAbierto, setModalClienteAbierto] = useState(false);
 
-  const loteSeleccionado = useMemo(
-    () => lotes.find((l) => String(l.id) === String(form.lote_id)),
-    [lotes, form.lote_id]
+  const origenes = useMemo(
+    () => (Array.isArray(form.origenes) ? form.origenes : []),
+    [form.origenes]
   );
 
-  const disponibleRelevante = useMemo(() => {
-    if (!disponibilidad?.disponibilidad) return null;
-    return form.tipo_venta === "EXPORTACION"
-      ? disponibilidad.disponibilidad.exportacion_disponible
-      : disponibilidad.disponibilidad.nacional_disponible;
-  }, [disponibilidad, form.tipo_venta]);
+  const totalGavetas = useMemo(
+    () =>
+      origenes.reduce((acc, row) => {
+        const n = Number(row?.gavetas_entregadas || 0);
+        return acc + (Number.isFinite(n) ? n : 0);
+      }, 0),
+    [origenes]
+  );
+
+  const origenesConLote = useMemo(
+    () => origenes.filter((row) => row?.lote_id).map((row) => Number(row.lote_id)),
+    [origenes]
+  );
 
   useEffect(() => {
     let active = true;
@@ -86,19 +92,25 @@ export default function NuevaVenta() {
   useEffect(() => {
     let active = true;
     const run = async () => {
-      if (!form.lote_id) {
-        setDisponibilidad(null);
+      const uniqueIds = Array.from(new Set(origenesConLote)).filter(Boolean);
+      if (uniqueIds.length === 0) {
+        setDisponibilidades({});
         return;
       }
 
       try {
         setCargandoDisponibilidad(true);
-        const res = await obtenerDisponibilidadVentaLote(form.lote_id);
+        const results = await Promise.all(
+          uniqueIds.map(async (loteId) => {
+            const res = await obtenerDisponibilidadVentaLote(loteId);
+            return [String(loteId), res?.data || null];
+          })
+        );
         if (!active) return;
-        setDisponibilidad(res?.data || null);
+        setDisponibilidades(Object.fromEntries(results));
       } catch (error) {
         if (!active) return;
-        setDisponibilidad(null);
+        setDisponibilidades({});
         toast.error(error?.response?.data?.message || "No se pudo cargar disponibilidad del lote");
       } finally {
         if (active) setCargandoDisponibilidad(false);
@@ -109,10 +121,37 @@ export default function NuevaVenta() {
     return () => {
       active = false;
     };
-  }, [form.lote_id, toast]);
+  }, [origenesConLote, toast]);
 
   const onChange = (field) => (e) => {
     setForm((prev) => ({ ...prev, [field]: e.target.value }));
+  };
+
+  const onChangeOrigen = (index, field) => (e) => {
+    const value = e.target.value;
+    setForm((prev) => ({
+      ...prev,
+      origenes: prev.origenes.map((row, idx) =>
+        idx === index ? { ...row, [field]: value } : row
+      ),
+    }));
+  };
+
+  const agregarOrigen = () => {
+    setForm((prev) => ({
+      ...prev,
+      origenes: [...prev.origenes, { lote_id: "", gavetas_entregadas: "" }],
+    }));
+  };
+
+  const quitarOrigen = (index) => {
+    setForm((prev) => ({
+      ...prev,
+      origenes:
+        prev.origenes.length <= 1
+          ? [{ lote_id: "", gavetas_entregadas: "" }]
+          : prev.origenes.filter((_, idx) => idx !== index),
+    }));
   };
 
   const onClienteSeleccionado = (cliente) => {
@@ -131,23 +170,33 @@ export default function NuevaVenta() {
       return;
     }
 
-    if (!form.lote_id) {
-      toast.error("Debes seleccionar un lote");
+    if (origenes.length === 0) {
+      toast.error("Debes registrar al menos un lote de origen");
       return;
     }
 
-    const gavetas = Number(form.gavetas_entregadas);
-    if (!Number.isFinite(gavetas) || gavetas <= 0) {
-      toast.error("Gavetas entregadas debe ser mayor a 0");
+    const origenesPayload = origenes.map((row) => ({
+      lote_id: Number(row.lote_id),
+      gavetas_entregadas: Number(row.gavetas_entregadas),
+    }));
+    if (origenesPayload.some((row) => !Number.isInteger(row.lote_id) || row.lote_id <= 0)) {
+      toast.error("Debes seleccionar un lote válido en cada origen");
+      return;
+    }
+    if (origenesPayload.some((row) => !Number.isFinite(row.gavetas_entregadas) || row.gavetas_entregadas <= 0)) {
+      toast.error("Cada origen debe tener gavetas entregadas mayores a 0");
+      return;
+    }
+    if (new Set(origenesPayload.map((row) => row.lote_id)).size !== origenesPayload.length) {
+      toast.error("No puedes repetir el mismo lote dentro de la venta");
       return;
     }
 
     const payload = {
       cliente_id: Number(form.cliente_id),
       fecha_entrega: form.fecha_entrega,
-      lote_id: Number(form.lote_id),
       tipo_venta: form.tipo_venta,
-      gavetas_entregadas: gavetas,
+      origenes: origenesPayload,
       observacion: String(form.observacion || "").trim() || null,
     };
 
@@ -155,7 +204,12 @@ export default function NuevaVenta() {
       setGuardando(true);
       const res = await crearEntregaVenta(payload);
       toast.success("Entrega registrada en estado PENDIENTE");
-      navigate(`${base}/ventas/${res?.data?.id}`);
+      navigate(`${base}/ventas`, {
+        state: {
+          openVentaId: res?.data?.id,
+          modo: "detalle",
+        },
+      });
     } catch (error) {
       toast.error(error?.response?.data?.message || "No se pudo registrar la entrega");
     } finally {
@@ -164,7 +218,7 @@ export default function NuevaVenta() {
   };
 
   return (
-    <section className="-m-4 sm:-m-6 lg:-m-8 bg-slate-50 min-h-screen p-4 sm:p-6 lg:p-8">
+    <section className="-mx-4 -mb-4 sm:-mx-6 sm:-mb-6 lg:-mx-8 lg:-mb-8 bg-slate-50 min-h-screen px-4 pb-4 sm:px-6 sm:pb-6 lg:px-8 lg:pb-8">
       <div className="mx-auto max-w-[1400px] rounded-3xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6 lg:p-8">
         <div className="mb-6">
           <LinkVolver to={`${base}/ventas`} label="Volver a ventas" />
@@ -227,21 +281,6 @@ export default function NuevaVenta() {
             />
 
             <Select
-              label="Lote *"
-              value={form.lote_id}
-              onChange={onChange("lote_id")}
-              required
-              disabled={cargandoLotes}
-            >
-              <option value="">Selecciona lote</option>
-              {lotes.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.nombre} {l?.finca?.nombre ? `- ${l.finca.nombre}` : ""}
-                </option>
-              ))}
-            </Select>
-
-            <Select
               label="Tipo de venta *"
               value={form.tipo_venta}
               onChange={onChange("tipo_venta")}
@@ -251,15 +290,12 @@ export default function NuevaVenta() {
               <option value="NACIONAL">NACIONAL</option>
             </Select>
 
-            <Input
-              label="Gavetas entregadas *"
-              type="number"
-              min="1"
-              step="1"
-              value={form.gavetas_entregadas}
-              onChange={onChange("gavetas_entregadas")}
-              required
-            />
+            <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Total de gavetas calculado
+              </p>
+              <p className="mt-1 text-2xl font-black text-slate-900">{totalGavetas || 0}</p>
+            </div>
           </div>
 
           <Input
@@ -269,51 +305,110 @@ export default function NuevaVenta() {
             placeholder="Opcional"
           />
 
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
-            <p className="text-xs uppercase tracking-wide font-bold text-slate-500 mb-2">
-              Contexto comercial del lote
-            </p>
-
-            {!form.lote_id ? (
-              <p className="text-sm text-slate-600">Selecciona un lote para visualizar disponibilidad.</p>
-            ) : cargandoDisponibilidad ? (
-              <p className="text-sm text-slate-600">Calculando disponibilidad...</p>
-            ) : disponibilidad?.disponibilidad ? (
-              <div className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <CardMetrica
-                    label="Exportación disponible"
-                    value={disponibilidad.disponibilidad.exportacion_disponible}
-                    emphasis={form.tipo_venta === "EXPORTACION"}
-                  />
-                  <CardMetrica
-                    label="Nacional disponible"
-                    value={disponibilidad.disponibilidad.nacional_disponible}
-                    emphasis={form.tipo_venta === "NACIONAL"}
-                  />
-                  <CardMetrica
-                    label="Rechazo acumulado"
-                    value={disponibilidad.disponibilidad.rechazo_acumulado}
-                    emphasis={false}
-                  />
-                </div>
-
-                <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
-                  Lote: <span className="font-semibold">{loteSeleccionado?.nombre || disponibilidad?.lote?.nombre || "—"}</span>
-                  {disponibilidad?.lote?.finca?.nombre ? (
-                    <>
-                      {" "}- Finca: <span className="font-semibold">{disponibilidad.lote.finca.nombre}</span>
-                    </>
-                  ) : null}
-                </div>
-
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700">
-                  Disponibilidad relevante para {form.tipo_venta}: <span className="font-black">{disponibleRelevante ?? 0}</span> gavetas.
-                </div>
+          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs uppercase tracking-wide font-bold text-slate-500">
+                  Lotes de origen
+                </p>
+                <p className="text-sm text-slate-600">
+                  La venta puede consolidar uno o varios lotes, pero todos deben respetar el mismo tipo de venta.
+                </p>
               </div>
-            ) : (
-              <p className="text-sm text-slate-600">No fue posible obtener disponibilidad del lote.</p>
-            )}
+              <Boton type="button" variante="fantasma" onClick={agregarOrigen}>
+                <Plus className="mr-2 h-4 w-4" />
+                Agregar lote
+              </Boton>
+            </div>
+
+            <div className="space-y-3">
+              {origenes.map((row, index) => {
+                const disponibilidad = disponibilidades[String(row.lote_id)]?.disponibilidad || null;
+                const lote = lotes.find((item) => String(item.id) === String(row.lote_id));
+                const disponibleRelevante = disponibilidad
+                  ? form.tipo_venta === "EXPORTACION"
+                    ? disponibilidad.exportacion_disponible
+                    : disponibilidad.nacional_disponible
+                  : null;
+
+                return (
+                  <div key={`${index}-${row.lote_id || "nuevo"}`} className="rounded-2xl border border-slate-200 bg-white p-4">
+                    <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1fr)_220px_auto] md:items-end">
+                      <Select
+                        label={`Lote origen ${index + 1} *`}
+                        value={row.lote_id}
+                        onChange={onChangeOrigen(index, "lote_id")}
+                        disabled={cargandoLotes}
+                        required
+                      >
+                        <option value="">Selecciona lote</option>
+                        {lotes.map((l) => (
+                          <option key={l.id} value={l.id}>
+                            {l.nombre} {l?.finca?.nombre ? `- ${l.finca.nombre}` : ""}
+                          </option>
+                        ))}
+                      </Select>
+
+                      <Input
+                        label="Gavetas entregadas *"
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={row.gavetas_entregadas}
+                        onChange={onChangeOrigen(index, "gavetas_entregadas")}
+                        required
+                      />
+
+                      <Boton
+                        type="button"
+                        variante="outlinePeligro"
+                        onClick={() => quitarOrigen(index)}
+                        disabled={origenes.length === 1}
+                      >
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        Quitar
+                      </Boton>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <CardMetrica
+                        label="Exportación disponible"
+                        value={disponibilidad?.exportacion_disponible ?? "—"}
+                        emphasis={form.tipo_venta === "EXPORTACION"}
+                      />
+                      <CardMetrica
+                        label="Nacional disponible"
+                        value={disponibilidad?.nacional_disponible ?? "—"}
+                        emphasis={form.tipo_venta === "NACIONAL"}
+                      />
+                      <CardMetrica
+                        label="Disponible relevante"
+                        value={disponibleRelevante ?? "—"}
+                        emphasis={true}
+                      />
+                    </div>
+
+                    <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                      {lote ? (
+                        <>
+                          Lote: <span className="font-semibold">{lote.nombre}</span>
+                          {lote?.finca?.nombre ? (
+                            <>
+                              {" "}- Finca: <span className="font-semibold">{lote.finca.nombre}</span>
+                            </>
+                          ) : null}
+                        </>
+                      ) : (
+                        "Selecciona un lote para visualizar disponibilidad."
+                      )}
+                      {cargandoDisponibilidad ? (
+                        <span className="ml-2 text-slate-500">Calculando disponibilidad...</span>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
 
           <div className="flex justify-end gap-3 pt-2 border-t border-slate-100">
