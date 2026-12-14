@@ -73,6 +73,13 @@ async function ensureInventarioItemsConstraints(sequelize) {
   const tableName = "inventario_items";
   if (!(await tableExists(sequelize, tableName))) return;
 
+  // Normaliza legado: evita caída al aplicar constraint nuevo sobre filas históricas.
+  await sequelize.query(`
+    UPDATE "${tableName}"
+    SET "stock_actual" = "stock_fisico"
+    WHERE "stock_actual" IS DISTINCT FROM "stock_fisico"
+  `);
+
   await addCheckConstraint(sequelize, tableName, "inventario_items_stock_fisico_non_negative_chk", `"stock_fisico" >= 0`);
   await addCheckConstraint(sequelize, tableName, "inventario_items_stock_reservado_non_negative_chk", `"stock_reservado" >= 0`);
   await addCheckConstraint(sequelize, tableName, "inventario_items_stock_actual_non_negative_chk", `"stock_actual" >= 0`);
